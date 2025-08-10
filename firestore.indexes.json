@@ -1,0 +1,28 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "appointments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "dateTime",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "availabilities",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "employeeId", "order": "ASCENDING"},
+        {"fieldPath": "day", "order": "ASCENDING"},
+        {"fieldPath": "startHour", "order": "ASCENDING"}
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

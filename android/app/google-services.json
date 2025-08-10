@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "574148007601",
+    "project_id": "rend-e2371",
+    "storage_bucket": "rend-e2371.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:574148007601:android:f19607776d735d8446f490",
+        "android_client_info": {
+          "package_name": "com.example.rende_vous"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCUsy9kuUJaT7WQ_86ZhmkW8Yz_HOTLeKk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
