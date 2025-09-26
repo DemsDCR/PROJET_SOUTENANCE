@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../../models/notification_model.dart';
+import '../../services/auth_service.dart';
+import '../../services/notification_service.dart';
 
 class EmployeeNotificationsScreen extends StatefulWidget {
-  const EmployeeNotificationsScreen({super.key});
+  final String companyId; // Ajout du companyId
+  
+  const EmployeeNotificationsScreen({
+    super.key,
+    required this.companyId,
+  });
 
   @override
   State<EmployeeNotificationsScreen> createState() => _EmployeeNotificationsScreenState();
@@ -17,6 +22,8 @@ class _EmployeeNotificationsScreenState extends State<EmployeeNotificationsScree
   bool isLoading = true;
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
+  final AuthService _authService = AuthService();
+  final NotificationService _notificationService = NotificationService();
 
   final Color primaryColor = const Color(0xFF2196F3);
   final Color accentColor = const Color(0xFF1976D2);
@@ -43,44 +50,136 @@ class _EmployeeNotificationsScreenState extends State<EmployeeNotificationsScree
   }
 
   Future<void> _loadNotifications() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    final user = _authService.currentUser;
+    if (user == null || widget.companyId.isEmpty) return;
     
     try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('notifications')
-          .where('userId', isEqualTo: user.uid)
-          .orderBy('date', descending: true)
-          .get();
+      print(' Chargement des notifications pour l\'employé ${user.uid} dans l\'entreprise ${widget.companyId}');
       
       setState(() {
-        notifications = snapshot.docs
-            .map((doc) => NotificationModel.fromMap(doc.data(), doc.id))
-            .toList();
+        isLoading = true;
+      });
+      
+      // Utiliser le service de notifications amélioré
+      final notificationsList = await _notificationService.getUserNotifications(
+        userId: user.uid,
+        companyId: widget.companyId,
+        limit: 100,
+      );
+      
+      print(' ${notificationsList.length} notifications trouvées pour l\'employé');
+      
+      setState(() {
+        notifications = notificationsList;
         isLoading = false;
       });
       
-      // Supprimer les notifications lues
-      for (var doc in snapshot.docs) {
-        if (doc['read'] == false) {
-          // Marquer comme lue puis supprimer après un délai
-          await doc.reference.update({'read': true});
-          // Supprimer la notification après 2 secondes
-          Future.delayed(Duration(seconds: 2), () async {
-            try {
-              await doc.reference.delete();
+      // Marquer automatiquement comme lues les notifications non lues
+      await _markAllAsRead(notificationsList.where((n) => !n.read).toList());
+      
+    } catch (e) {
+      print(' Erreur lors du chargement des notifications: $e');
+      setState(() {
+        isLoading = false;
+      });
+      
+      // Afficher un message d'erreur à l'utilisateur
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erreur lors du chargement des notifications'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
 
-            } catch (e) {
-              // Gestion silencieuse de l'erreur
-            }
-          });
-        }
+  Future<void> _markAllAsRead(List<NotificationModel> unreadNotifications) async {
+    try {
+      for (var notification in unreadNotifications) {
+        await _notificationService.markAsRead(
+          notification.id,
+          companyId: widget.companyId,
+        );
+      }
+      print(' ${unreadNotifications.length} notifications marquées comme lues');
+    } catch (e) {
+      print(' Erreur lors du marquage des notifications: $e');
+    }
+  }
+
+  Future<void> _deleteNotification(NotificationModel notification) async {
+    try {
+      await _notificationService.deleteNotification(
+        notification.id,
+        companyId: widget.companyId,
+      );
+      
+      setState(() {
+        notifications.remove(notification);
+      });
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Notification supprimée'),
+            backgroundColor: Colors.green,
+          ),
+        );
       }
     } catch (e) {
-      // Gestion silencieuse de l'erreur
+      print(' Erreur lors de la suppression: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erreur lors de la suppression'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  
+
+  Future<void> _clearAllRead() async {
+    try {
+      final user = _authService.currentUser;
+      if (user == null) return;
+      
+      // Supprimer toutes les notifications lues
+      final readNotifications = notifications.where((n) => n.read).toList();
+      
+      for (var notification in readNotifications) {
+        await _notificationService.deleteNotification(
+          notification.id,
+          companyId: widget.companyId,
+        );
+      }
+      
       setState(() {
-        isLoading = false;
+        notifications.removeWhere((n) => n.read);
       });
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${readNotifications.length} notifications lues supprimées'),
+          backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      print(' Erreur lors de la suppression des notifications lues: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erreur lors de la suppression'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 
@@ -100,55 +199,21 @@ class _EmployeeNotificationsScreenState extends State<EmployeeNotificationsScree
         elevation: 0,
         leading: IconButton(
           icon: Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context, true),
         ),
         actions: [
           if (notifications.isNotEmpty)
             IconButton(
               icon: Icon(Icons.refresh, color: Colors.white),
               onPressed: () {
-                setState(() {
-                  isLoading = true;
-                });
                 _loadNotifications();
               },
+              tooltip: 'Actualiser',
             ),
-          if (notifications.isNotEmpty)
+          if (notifications.any((n) => n.read))
             IconButton(
               icon: Icon(Icons.delete_sweep, color: Colors.white),
-              onPressed: () async {
-                // Supprimer toutes les notifications lues
-                try {
-                  final user = FirebaseAuth.instance.currentUser;
-                  if (user == null) return;
-                  
-                  final snapshot = await FirebaseFirestore.instance
-                      .collection('notifications')
-                      .where('userId', isEqualTo: user.uid)
-                      .where('read', isEqualTo: true)
-                      .get();
-                  
-                  for (var doc in snapshot.docs) {
-                    await doc.reference.delete();
-                  }
-                  
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Notifications lues supprimées'),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                  
-                  _loadNotifications();
-                } catch (e) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Erreur: $e'),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              },
+              onPressed: _clearAllRead,
               tooltip: 'Supprimer les notifications lues',
             ),
         ],
@@ -220,7 +285,7 @@ class _EmployeeNotificationsScreenState extends State<EmployeeNotificationsScree
           ),
           SizedBox(height: 8),
           Text(
-            'Vous recevrez des notifications ici quand\nun client prendra un rendez-vous avec vous',
+            'Vous recevrez des notifications ici quand\nun client prendra un rendez-vous',
             textAlign: TextAlign.center,
             style: GoogleFonts.poppins(
               fontSize: 14,
@@ -239,8 +304,8 @@ class _EmployeeNotificationsScreenState extends State<EmployeeNotificationsScree
       itemBuilder: (context, index) {
         final notification = notifications[index];
         final isNew = !notification.read;
-        final isToday = _isToday(notification.date);
-        final isYesterday = _isYesterday(notification.date);
+        final isUrgent = notification.isUrgent;
+        final isAppointment = notification.notificationType == 'appointment';
         
         return Dismissible(
           key: Key(notification.id),
@@ -262,32 +327,15 @@ class _EmployeeNotificationsScreenState extends State<EmployeeNotificationsScree
             ),
           ),
           direction: DismissDirection.endToStart,
-          onDismissed: (direction) async {
-            try {
-              await FirebaseFirestore.instance
-                  .collection('notifications')
-                  .doc(notification.id)
-                  .delete();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Notification supprimée'),
-                  backgroundColor: Colors.red,
-                ),
-              );
-            } catch (e) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Erreur lors de la suppression'),
-                  backgroundColor: Colors.red,
-                ),
-              );
-            }
+          onDismissed: (direction) {
+            _deleteNotification(notification);
           },
           child: Container(
             margin: EdgeInsets.only(bottom: 12),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(12),
+              border: isUrgent ? Border.all(color: Colors.orange, width: 2) : null,
               boxShadow: [
                 BoxShadow(
                   color: Colors.grey.withOpacity(0.1),
@@ -299,150 +347,193 @@ class _EmployeeNotificationsScreenState extends State<EmployeeNotificationsScree
             child: ListTile(
               contentPadding: EdgeInsets.all(16),
               leading: Container(
-              padding: EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: isNew ? primaryColor.withOpacity(0.1) : Colors.grey.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                _getNotificationIcon(notification.title),
-                color: isNew ? primaryColor : Colors.grey[600],
-                size: 24,
-              ),
-            ),
-            title: Text(
-              notification.title,
-              style: GoogleFonts.poppins(
-                fontWeight: isNew ? FontWeight.w600 : FontWeight.w500,
-                color: isNew ? Colors.black87 : Colors.grey[700],
-                fontSize: 16,
-              ),
-            ),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(height: 4),
-                Text(
-                  notification.body,
-                  style: GoogleFonts.poppins(
-                    color: Colors.grey[600],
-                    fontSize: 14,
-                  ),
+                padding: EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: isNew 
+                      ? (isUrgent ? Colors.orange.withOpacity(0.1) : primaryColor.withOpacity(0.1))
+                      : Colors.grey.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                // Afficher les informations essentielles si disponibles
-                if (notification.serviceName != null || notification.clientId != null || notification.appointmentDate != null) ...[
+                child: Icon(
+                  _getNotificationIcon(notification),
+                  color: isNew 
+                      ? (isUrgent ? Colors.orange : primaryColor)
+                      : Colors.grey[600],
+                  size: 24,
+                ),
+              ),
+              title: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      notification.title,
+                      style: GoogleFonts.poppins(
+                        fontWeight: isNew ? FontWeight.w600 : FontWeight.w500,
+                        color: isNew ? Colors.black87 : Colors.grey[700],
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                  if (isUrgent)
+                    Container(
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.orange,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'URGENT',
+                        style: GoogleFonts.poppins(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  if (isAppointment)
+                    Container(
+                      margin: EdgeInsets.only(left: 8),
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.green,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'RDV',
+                        style: GoogleFonts.poppins(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(height: 4),
+                  Text(
+                    notification.body,
+                    style: GoogleFonts.poppins(
+                      color: Colors.grey[600],
+                      fontSize: 14,
+                    ),
+                  ),
+                  // Afficher les informations essentielles si disponibles
+                  if (notification.serviceName != null || notification.clientId != null || notification.appointmentDate != null) ...[
+                    SizedBox(height: 8),
+                    Container(
+                      padding: EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: primaryColor.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: primaryColor.withOpacity(0.3)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (notification.serviceName != null)
+                            Row(
+                              children: [
+                                Icon(Icons.design_services, size: 14, color: primaryColor),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Service: ${notification.serviceName}',
+                                  style: GoogleFonts.poppins(
+                                    color: primaryColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          if (notification.clientId != null) ...[
+                            SizedBox(height: 4),
+                            Row(
+                              children: [
+                                Icon(Icons.person, size: 14, color: primaryColor),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Client ID: ${notification.clientId!.substring(0, 8)}...',
+                                  style: GoogleFonts.poppins(
+                                    color: primaryColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (notification.appointmentDate != null) ...[
+                            SizedBox(height: 4),
+                            Row(
+                              children: [
+                                Icon(Icons.calendar_today, size: 14, color: primaryColor),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Date: ${notification.appointmentDate}',
+                                  style: GoogleFonts.poppins(
+                                    color: primaryColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                   SizedBox(height: 8),
-                  Container(
-                    padding: EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: primaryColor.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: primaryColor.withOpacity(0.3)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (notification.serviceName != null)
-                          Row(
-                            children: [
-                              Icon(Icons.design_services, size: 14, color: primaryColor),
-                              SizedBox(width: 4),
-                              Text(
-                                'Service: ${notification.serviceName}',
-                                style: GoogleFonts.poppins(
-                                  color: primaryColor,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.access_time,
+                        size: 14,
+                        color: Colors.grey[500],
+                      ),
+                      SizedBox(width: 4),
+                      Text(
+                        _formatDate(notification.date),
+                        style: GoogleFonts.poppins(
+                          color: Colors.grey[500],
+                          fontSize: 12,
+                        ),
+                      ),
+                      if (isNew) ...[
+                        SizedBox(width: 12),
+                        Container(
+                          padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: primaryColor,
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                        if (notification.clientId != null) ...[
-                          SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Icon(Icons.person, size: 14, color: primaryColor),
-                              SizedBox(width: 4),
-                              Text(
-                                'Client ID: ${notification.clientId!.substring(0, 8)}...',
-                                style: GoogleFonts.poppins(
-                                  color: primaryColor,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            'Nouveau',
+                            style: GoogleFonts.poppins(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
-                        ],
-                        if (notification.appointmentDate != null) ...[
-                          SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Icon(Icons.calendar_today, size: 14, color: primaryColor),
-                              SizedBox(width: 4),
-                              Text(
-                                'Date: ${notification.appointmentDate}',
-                                style: GoogleFonts.poppins(
-                                  color: primaryColor,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
+                        ),
                       ],
-                    ),
+                    ],
                   ),
                 ],
-                SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.access_time,
-                      size: 14,
-                      color: Colors.grey[500],
-                    ),
-                    SizedBox(width: 4),
-                    Text(
-                      _formatDate(notification.date, isToday, isYesterday),
-                      style: GoogleFonts.poppins(
-                        color: Colors.grey[500],
-                        fontSize: 12,
+              ),
+              trailing: isNew
+                  ? Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: isUrgent ? Colors.orange : primaryColor,
+                        shape: BoxShape.circle,
                       ),
-                    ),
-                    if (isNew) ...[
-                      SizedBox(width: 12),
-                      Container(
-                        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: primaryColor,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          'Nouveau',
-                          style: GoogleFonts.poppins(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-            trailing: isNew
-                ? Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: primaryColor,
-                      shape: BoxShape.circle,
-                    ),
-                  )
-                : null,
+                    )
+                  : null,
             ),
           ),
         );
@@ -450,37 +541,39 @@ class _EmployeeNotificationsScreenState extends State<EmployeeNotificationsScree
     );
   }
 
-  IconData _getNotificationIcon(String title) {
-    if (title.contains('🆕') || title.contains('Nouveau rendez-vous')) {
+  IconData _getNotificationIcon(NotificationModel notification) {
+    if (notification.isUrgent) {
+      return Icons.priority_high;
+    }
+    
+    if (notification.notificationType == 'appointment') {
       return Icons.calendar_today;
-    } else if (title.contains('✅') || title.contains('confirmé')) {
+    }
+    
+    final title = notification.title.toLowerCase();
+    if (title.contains('') || title.contains('confirmé')) {
       return Icons.check_circle;
-    } else if (title.contains('❌') || title.contains('annulé')) {
+    } else if (title.contains('') || title.contains('annulé')) {
       return Icons.cancel;
     } else if (title.contains('📝') || title.contains('modifié')) {
       return Icons.edit;
+    } else if (title.contains('nouveau rendez-vous')) {
+      return Icons.add_circle;
     }
     return Icons.notifications;
   }
 
-  bool _isToday(DateTime date) {
+  String _formatDate(DateTime date) {
     final now = DateTime.now();
-    return date.year == now.year && 
-           date.month == now.month && 
-           date.day == now.day;
-  }
-
-  bool _isYesterday(DateTime date) {
-    final yesterday = DateTime.now().subtract(Duration(days: 1));
-    return date.year == yesterday.year && 
-           date.month == yesterday.month && 
-           date.day == yesterday.day;
-  }
-
-  String _formatDate(DateTime date, bool isToday, bool isYesterday) {
-    if (isToday) {
+    final yesterday = now.subtract(Duration(days: 1));
+    
+    if (date.year == now.year && 
+        date.month == now.month && 
+        date.day == now.day) {
       return 'Aujourd\'hui à ${DateFormat('HH:mm').format(date)}';
-    } else if (isYesterday) {
+    } else if (date.year == yesterday.year && 
+               date.month == yesterday.month && 
+               date.day == yesterday.day) {
       return 'Hier à ${DateFormat('HH:mm').format(date)}';
     } else {
       return DateFormat('dd/MM/yyyy à HH:mm').format(date);

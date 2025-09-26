@@ -3,7 +3,12 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class BusinessHoursPage extends StatefulWidget {
-  const BusinessHoursPage({Key? key}) : super(key: key);
+  final String companyId; // Ajout du companyId requis
+  
+  const BusinessHoursPage({
+    Key? key,
+    required this.companyId,
+  }) : super(key: key);
 
   @override
   State<BusinessHoursPage> createState() => _BusinessHoursPageState();
@@ -42,22 +47,37 @@ class _BusinessHoursPageState extends State<BusinessHoursPage> with TickerProvid
   Future<void> _loadBusinessHours() async {
     setState(() { isLoading = true; });
     try {
-      final snapshot = await FirebaseFirestore.instance.collection('business_hours').get();
-      for (var day in days) {
-        try {
-          final doc = snapshot.docs.firstWhere(
-            (d) => d.id == day,
-            orElse: () => throw Exception(),
-          );
-          final data = doc.data();
-          opening[day] = _parseTime(data['open']);
-          closing[day] = _parseTime(data['close']);
-        } catch (e) {
+      // Utiliser la structure multi-PME pour charger les horaires
+      final companyDoc = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(widget.companyId)
+          .get();
+      
+      if (companyDoc.exists) {
+        final companyData = companyDoc.data() as Map<String, dynamic>?;
+        final businessHours = companyData?['businessHours'] as Map<String, dynamic>? ?? {};
+        
+        for (var day in days) {
+          final dayKey = _getDayKey(day);
+          final dayData = businessHours[dayKey] as Map<String, dynamic>?;
+          
+          if (dayData != null) {
+            opening[day] = _parseTime(dayData['open']);
+            closing[day] = _parseTime(dayData['close']);
+          } else {
+            opening[day] = null;
+            closing[day] = null;
+          }
+        }
+      } else {
+        // Initialiser avec des valeurs par défaut si la PME n'existe pas
+        for (var day in days) {
           opening[day] = null;
           closing[day] = null;
         }
       }
     } catch (e) {
+      print('Erreur lors du chargement des horaires: $e');
       for (var day in days) {
         opening[day] = null;
         closing[day] = null;
@@ -76,6 +96,20 @@ class _BusinessHoursPageState extends State<BusinessHoursPage> with TickerProvid
       return TimeOfDay(hour: hour, minute: min);
     }
     return null;
+  }
+
+  /// Convertir le nom français du jour en clé pour la base de données
+  String _getDayKey(String dayName) {
+    switch (dayName) {
+      case 'Lundi': return 'monday';
+      case 'Mardi': return 'tuesday';
+      case 'Mercredi': return 'wednesday';
+      case 'Jeudi': return 'thursday';
+      case 'Vendredi': return 'friday';
+      case 'Samedi': return 'saturday';
+      case 'Dimanche': return 'sunday';
+      default: return dayName.toLowerCase();
+    }
   }
 
   Future<void> _pickTime(String day, bool isOpen) async {
@@ -113,15 +147,27 @@ class _BusinessHoursPageState extends State<BusinessHoursPage> with TickerProvid
   Future<void> _saveBusinessHours() async {
     setState(() { isSaving = true; });
     try {
-      final batch = FirebaseFirestore.instance.batch();
+      // Utiliser la structure multi-PME pour sauvegarder les horaires
+      final businessHours = <String, Map<String, dynamic>>{};
+      
       for (var day in days) {
-        final doc = FirebaseFirestore.instance.collection('business_hours').doc(day);
-        batch.set(doc, {
+        final dayKey = _getDayKey(day);
+        businessHours[dayKey] = {
           'open': opening[day] != null ? _formatTime(opening[day]!) : null,
           'close': closing[day] != null ? _formatTime(closing[day]!) : null,
-        });
+          'isOpen': opening[day] != null && closing[day] != null,
+        };
       }
-      await batch.commit();
+      
+      // Mettre à jour le document de la PME avec les horaires
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(widget.companyId)
+          .update({
+        'businessHours': businessHours,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -139,6 +185,7 @@ class _BusinessHoursPageState extends State<BusinessHoursPage> with TickerProvid
         );
       }
     } catch (e) {
+      print('Erreur lors de la sauvegarde des horaires: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

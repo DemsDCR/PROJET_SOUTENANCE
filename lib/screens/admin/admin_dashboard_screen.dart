@@ -3,9 +3,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../services/firebase_initializer.dart';
+import '../../services/auth_service.dart';
+import '../../utils/admin_permissions.dart';
 import 'add_employee_screen.dart';
 import 'add_service_screen.dart';
 import 'business_hours_page.dart';
+import '../../models/appointment_model.dart'; // Added import for AppointmentModel
+import '../../services/multi_pme_data_service.dart'; // Added import for MultiPmeDataService
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -29,13 +33,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Ticker
   final Color successColor = const Color(0xFF4CAF50);
   final Color warningColor = const Color(0xFFFF9800);
   final Color infoColor = const Color(0xFF2196F3);
+  
+  final AuthService _authService = AuthService();
 
   final List<_NavigationItem> navItems = [
     _NavigationItem("Tableau de bord", Icons.dashboard_rounded),
     _NavigationItem("Rendez-vous", Icons.calendar_today_rounded),
     _NavigationItem("Services", Icons.design_services_rounded),
     _NavigationItem("Employés", Icons.people_rounded),
-    _NavigationItem("Tous les utilisateurs", Icons.people_outline_rounded),
+    _NavigationItem("Horaires", Icons.access_time_rounded),
     _NavigationItem("Déconnexion", Icons.logout_rounded),
   ];
 
@@ -90,6 +96,24 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Ticker
         }
       }
     } catch (e) {}
+  }
+
+  Future<String> _getAdminCompanyId() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        final userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(user.uid)
+            .get();
+        if (userDoc.exists) {
+          return userDoc.data()?['companyId'] ?? '';
+        }
+      }
+    } catch (e) {
+      print('Erreur lors de la récupération du companyId: $e');
+    }
+    return '';
   }
 
   @override
@@ -152,9 +176,40 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Ticker
               child: IconButton(
                 icon: const Icon(Icons.logout, color: Colors.white),
                 onPressed: () async {
-                  await FirebaseAuth.instance.signOut();
+                  try {
+                    // Afficher le dialog de chargement
+                    showDialog(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (context) => const Center(child: CircularProgressIndicator()),
+                    );
+                    
+                    // Déconnexion
+                    await _authService.signOut();
+                    
                   if (mounted) {
-                    Navigator.pushReplacementNamed(context, '/login');
+                      // Fermer le dialog
+                      Navigator.of(context).pop();
+                      
+                      // Nettoyer la navigation et rediriger
+                      Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      // Fermer le dialog en cas d'erreur
+                      Navigator.of(context).pop();
+                      
+                      // Afficher l'erreur et rediriger quand même
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Erreur lors de la déconnexion: $e'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                      
+                      // Rediriger vers login
+                      Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                    }
                   }
                 },
                 tooltip: 'Déconnexion',
@@ -291,8 +346,46 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Ticker
                           selected: selectedIndex == index,
                           onTap: () {
                             if (index == 5) { // Déconnexion
-                              FirebaseAuth.instance.signOut();
-                              Navigator.pushReplacementNamed(context, '/login');
+                              try {
+                                // Afficher le dialog de chargement
+                                showDialog(
+                                  context: context,
+                                  barrierDismissible: false,
+                                  builder: (context) => const Center(child: CircularProgressIndicator()),
+                                );
+                                
+                                // Déconnexion
+                                _authService.signOut().then((_) {
+                                  if (mounted) {
+                                    // Fermer le dialog
+                                    Navigator.of(context).pop();
+                                    
+                                    // Nettoyer la navigation et rediriger
+                                    Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                  }
+                                }).catchError((e) {
+                                  if (mounted) {
+                                    // Fermer le dialog en cas d'erreur
+                                    Navigator.of(context).pop();
+                                    
+                                    // Afficher l'erreur et rediriger quand même
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('Erreur lors de la déconnexion: $e'),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                    
+                                    // Rediriger vers login
+                                    Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                  }
+                                });
+                              } catch (e) {
+                                // Gestion d'erreur supplémentaire
+                                if (mounted) {
+                                  Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                }
+                              }
                             } else {
                               setState(() => selectedIndex = index);
                               Navigator.pop(context);
@@ -319,12 +412,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> with Ticker
                 infoColor: infoColor,
                 warningColor: warningColor,
                 adminName: adminName,
+                companyIdFuture: _getAdminCompanyId(),
               ),
-              _ModernAppointmentsPage(),
-              _ModernServicesPage(),
-              _ModernEmployeesPage(),
-              _ModernAllUsersPage(),
-              _ModernBusinessHoursPage(),
+              _ModernAppointmentsPage(companyIdFuture: _getAdminCompanyId()),
+              _ModernServicesPage(companyIdFuture: _getAdminCompanyId()),
+              _ModernEmployeesPage(companyIdFuture: _getAdminCompanyId()),
+              _ModernBusinessHoursPage(companyIdFuture: _getAdminCompanyId()),
+              Container(), // Page vide pour la déconnexion
               Container(), // Déconnexion (vide)
             ],
           ),
@@ -601,6 +695,7 @@ class _ModernDashboardHome extends StatelessWidget {
   final Color infoColor;
   final Color warningColor;
   final String adminName;
+  final Future<String> companyIdFuture;
 
   const _ModernDashboardHome({
     required this.primaryColor,
@@ -609,6 +704,7 @@ class _ModernDashboardHome extends StatelessWidget {
     required this.infoColor,
     required this.warningColor,
     required this.adminName,
+    required this.companyIdFuture,
   });
 
   @override
@@ -713,13 +809,30 @@ class _ModernDashboardHome extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: StreamBuilder<QuerySnapshot>(
-                      stream: FirebaseFirestore.instance.collection('services').snapshots(),
+                    child: FutureBuilder<String>(
+                      future: companyIdFuture,
+                      builder: (context, companyIdSnapshot) {
+                        if (companyIdSnapshot.hasData && companyIdSnapshot.data!.isNotEmpty) {
+                          return StreamBuilder<QuerySnapshot>(
+                            stream: FirebaseFirestore.instance
+                                .collection('companies')
+                                .doc(companyIdSnapshot.data!)
+                                .collection('services')
+                                .snapshots(),
                       builder: (context, snapshot) {
                         return _ModernStatCard(
                           icon: Icons.design_services,
                           label: 'Services',
                           value: snapshot.hasData ? snapshot.data!.size : 0,
+                                color: successColor,
+                              );
+                            },
+                          );
+                        }
+                        return _ModernStatCard(
+                          icon: Icons.design_services,
+                          label: 'Services',
+                          value: 0,
                           color: successColor,
                         );
                       },
@@ -727,13 +840,30 @@ class _ModernDashboardHome extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: StreamBuilder<QuerySnapshot>(
-                      stream: FirebaseFirestore.instance.collection('appointments').snapshots(),
+                    child: FutureBuilder<String>(
+                      future: companyIdFuture,
+                      builder: (context, companyIdSnapshot) {
+                        if (companyIdSnapshot.hasData && companyIdSnapshot.data!.isNotEmpty) {
+                          return StreamBuilder<QuerySnapshot>(
+                            stream: FirebaseFirestore.instance
+                                .collection('companies')
+                                .doc(companyIdSnapshot.data!)
+                                .collection('appointments')
+                                .snapshots(),
                       builder: (context, snapshot) {
                         return _ModernStatCard(
                           icon: Icons.calendar_today,
                           label: 'Rdv',
                           value: snapshot.hasData ? snapshot.data!.size : 0,
+                                color: infoColor,
+                              );
+                            },
+                          );
+                        }
+                        return _ModernStatCard(
+                          icon: Icons.calendar_today,
+                          label: 'Rdv',
+                          value: 0,
                           color: infoColor,
                         );
                       },
@@ -759,14 +889,31 @@ class _ModernDashboardHome extends StatelessWidget {
                       title: 'Ajouter un service',
                       subtitle: 'Créer un nouveau service',
                       color: primaryColor,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const AddServiceScreen(),
-                          ),
-                        );
-                      },
+                                              onTap: () async {
+                          final user = FirebaseAuth.instance.currentUser;
+                          if (user != null) {
+                            final userDoc = await FirebaseFirestore.instance
+                                .collection('users')
+                                .doc(user.uid)
+                                .get();
+                            final companyId = userDoc.data()?['companyId'] ?? '';
+                            if (companyId.isNotEmpty) {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => AddServiceScreen(companyId: companyId),
+                                ),
+                              );
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Erreur: Aucune PME associée'),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                            }
+                          }
+                        },
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -776,13 +923,16 @@ class _ModernDashboardHome extends StatelessWidget {
                       title: 'Ajouter un employé',
                       subtitle: 'Recruter un nouvel employé',
                       color: successColor,
-                      onTap: () {
+                      onTap: () async {
+                        final companyId = await companyIdFuture;
+                        if (companyId.isNotEmpty) {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => const AddEmployeeScreen(),
+                              builder: (context) => AddEmployeeScreen(companyId: companyId),
                           ),
                         );
+                        }
                       },
                     ),
                   ),
@@ -794,14 +944,15 @@ class _ModernDashboardHome extends StatelessWidget {
                   Expanded(
                     child: _ModernActionCard(
                       icon: Icons.people_outline_rounded,
-                      title: 'Voir tous les utilisateurs',
-                      subtitle: 'Gérer les comptes utilisateurs',
+                      title: 'Gérer les utilisateurs',
+                      subtitle: 'Employés et clients de l\'entreprise',
                       color: infoColor,
-                      onTap: () {
+                      onTap: () async {
+                        final companyId = await companyIdFuture;
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => _ModernAllUsersPage(),
+                            builder: (context) => _ModernAllUsersPage(companyId: companyId),
                           ),
                         );
                       },
@@ -826,6 +977,7 @@ class _ModernDashboardHome extends StatelessWidget {
                   ),
                 ],
               ),
+
             ],
           ),
         ),
@@ -1005,6 +1157,12 @@ class _ModernActionCard extends StatelessWidget {
 
 // Pages modernes avec le même style
 class _ModernAppointmentsPage extends StatelessWidget {
+  final Future<String> companyIdFuture;
+
+  const _ModernAppointmentsPage({
+    required this.companyIdFuture,
+  });
+
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -1080,25 +1238,28 @@ class _ModernAppointmentsPage extends StatelessWidget {
               ),
               const SizedBox(height: 32),
               // Liste des rendez-vous avec cartes modernes
-              StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance.collection('appointments').snapshots(),
-                builder: (context, snapshot) {
-                  if (!snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final appointments = snapshot.data!.docs;
-                  if (appointments.isEmpty) {
+              FutureBuilder<String>(
+                future: companyIdFuture,
+                builder: (context, companyIdSnapshot) {
+                  if (!companyIdSnapshot.hasData || companyIdSnapshot.data!.isEmpty) {
                     return Center(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.calendar_today_outlined, size: 64, color: Colors.grey[400]),
+                          Icon(Icons.error_outline, size: 64, color: Colors.red[400]),
                           const SizedBox(height: 16),
                           Text(
-                            'Aucun rendez-vous',
+                            'Aucune PME assignée',
                             style: GoogleFonts.poppins(
                               fontSize: 18,
                               fontWeight: FontWeight.w600,
+                              color: Colors.grey[700],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Contactez l\'administrateur système',
+                            style: GoogleFonts.poppins(
                               color: Colors.grey[600],
                             ),
                           ),
@@ -1106,17 +1267,61 @@ class _ModernAppointmentsPage extends StatelessWidget {
                       ),
                     );
                   }
-                  return Column(
-                    children: appointments.map((appointment) {
-                      final data = appointment.data() as Map<String, dynamic>;
-                      return _ModernAppointmentCard(
-                        appointmentId: appointment.id,
-                        clientName: data['clientName'] ?? data['userId'] ?? 'Client inconnu',
-                        serviceName: data['serviceName'] ?? 'Service inconnu',
-                        date: data['date'] ?? 'Date inconnue',
-                        time: data['time'] ?? 'Heure inconnue',
+
+                  return FutureBuilder<List<AppointmentModel>>(
+                    future: MultiPmeDataService().getCompanyAppointments(companyIdSnapshot.data!),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Text(
+                            'Erreur: ${snapshot.error}',
+                            style: GoogleFonts.poppins(color: Colors.red),
+                          ),
+                        );
+                      }
+                      
+                      final appointments = snapshot.data ?? [];
+                      if (appointments.isEmpty) {
+                        return Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.calendar_today_outlined, size: 64, color: Colors.grey[400]),
+                              const SizedBox(height: 16),
+                              Text(
+                                'Aucun rendez-vous',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.grey[600],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      
+                      return Column(
+                        children: appointments.map((appointment) {
+                          return _ModernAppointmentCard(
+                            appointmentId: appointment.id,
+                            clientName: appointment.userId, // TODO: Récupérer le nom du client
+                            serviceName: appointment.serviceId, // TODO: Récupérer le nom du service
+                            date: appointment.dateTime != null 
+                                ? '${appointment.dateTime!.day}/${appointment.dateTime!.month}/${appointment.dateTime!.year}' 
+                                : 'Date inconnue',
+                            time: appointment.dateTime != null 
+                                ? '${appointment.dateTime!.hour.toString().padLeft(2, '0')}:${appointment.dateTime!.minute.toString().padLeft(2, '0')}' 
+                                : 'Heure inconnue',
+                            status: appointment.statut,
+                          );
+                        }).toList(),
                       );
-                    }).toList(),
+                    },
                   );
                 },
               ),
@@ -1134,6 +1339,7 @@ class _ModernAppointmentCard extends StatelessWidget {
   final String serviceName;
   final String date;
   final String time;
+  final String status;
 
   const _ModernAppointmentCard({
     required this.appointmentId,
@@ -1141,6 +1347,7 @@ class _ModernAppointmentCard extends StatelessWidget {
     required this.serviceName,
     required this.date,
     required this.time,
+    required this.status,
   });
 
   @override
@@ -1264,6 +1471,12 @@ class _ModernAppointmentCard extends StatelessWidget {
 }
 
 class _ModernServicesPage extends StatelessWidget {
+  final Future<String> companyIdFuture;
+
+  const _ModernServicesPage({
+    required this.companyIdFuture,
+  });
+
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -1339,8 +1552,42 @@ class _ModernServicesPage extends StatelessWidget {
               ),
               const SizedBox(height: 32),
               // Liste des services avec cartes modernes
-              StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance.collection('services').snapshots(),
+              FutureBuilder<String>(
+                future: companyIdFuture,
+                builder: (context, companyIdSnapshot) {
+                  if (!companyIdSnapshot.hasData || companyIdSnapshot.data!.isEmpty) {
+                    return Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.error_outline, size: 64, color: Colors.red[400]),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Aucune PME assignée',
+                            style: GoogleFonts.poppins(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.grey[700],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Contactez l\'administrateur système',
+                            style: GoogleFonts.poppins(
+                              color: Colors.grey[600],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  return StreamBuilder<QuerySnapshot>(
+                    stream: FirebaseFirestore.instance
+                        .collection('companies')
+                        .doc(companyIdSnapshot.data!)
+                        .collection('services')
+                        .snapshots(),
                 builder: (context, snapshot) {
                   if (!snapshot.hasData) {
                     return const Center(child: CircularProgressIndicator());
@@ -1375,6 +1622,8 @@ class _ModernServicesPage extends StatelessWidget {
                         serviceDescription: data['description'] ?? 'Aucune description',
                       );
                     }).toList(),
+                      );
+                    },
                   );
                 },
               ),
@@ -1513,6 +1762,12 @@ class _ModernServiceCard extends StatelessWidget {
 }
 
 class _ModernEmployeesPage extends StatelessWidget {
+  final Future<String> companyIdFuture;
+
+  const _ModernEmployeesPage({
+    required this.companyIdFuture,
+  });
+
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -1588,8 +1843,40 @@ class _ModernEmployeesPage extends StatelessWidget {
               ),
               const SizedBox(height: 32),
               // Liste des employés avec cartes modernes
-              StreamBuilder<QuerySnapshot>(
+              FutureBuilder<String>(
+                future: companyIdFuture,
+                builder: (context, companyIdSnapshot) {
+                  if (!companyIdSnapshot.hasData || companyIdSnapshot.data!.isEmpty) {
+                    return Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.error_outline, size: 64, color: Colors.red[400]),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Aucune PME assignée',
+                            style: GoogleFonts.poppins(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.grey[700],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Contactez l\'administrateur système',
+                            style: GoogleFonts.poppins(
+                              color: Colors.grey[600],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  return StreamBuilder<QuerySnapshot>(
                 stream: FirebaseFirestore.instance
+                        .collection('companies')
+                        .doc(companyIdSnapshot.data!)
                     .collection('users')
                     .where('role', isEqualTo: 'employee')
                     .snapshots(),
@@ -1627,6 +1914,8 @@ class _ModernEmployeesPage extends StatelessWidget {
                         employeeEmail: data['email'] ?? 'Email inconnu',
                       );
                     }).toList(),
+                      );
+                    },
                   );
                 },
               ),
@@ -1764,6 +2053,10 @@ class _ModernEmployeeCard extends StatelessWidget {
 }
 
 class _ModernAllUsersPage extends StatelessWidget {
+  final String companyId;
+  
+  const _ModernAllUsersPage({required this.companyId});
+  
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -1825,7 +2118,7 @@ class _ModernAllUsersPage extends StatelessWidget {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Consultez et gérez tous les utilisateurs',
+                            'Employés et clients de votre entreprise',
                             style: GoogleFonts.poppins(
                               color: Colors.grey[200],
                               fontSize: 15,
@@ -1838,15 +2131,44 @@ class _ModernAllUsersPage extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 32),
-              // Liste des utilisateurs avec cartes modernes
+              // Liste des utilisateurs avec cartes modernes (filtrés par entreprise)
               StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance.collection('users').snapshots(),
+                stream: FirebaseFirestore.instance
+                    .collection('users')
+                    .snapshots(),
                 builder: (context, snapshot) {
                   if (!snapshot.hasData) {
                     return const Center(child: CircularProgressIndicator());
                   }
-                  final users = snapshot.data!.docs;
-                  if (users.isEmpty) {
+                  
+                  final allUsers = snapshot.data!.docs;
+                  
+                  // Filtrer les utilisateurs selon les permissions de l'admin
+                  final filteredUsers = allUsers.where((user) {
+                    final userData = user.data() as Map<String, dynamic>;
+                    final userCompanyId = userData['companyId'] ?? '';
+                    final userRole = userData['role'] ?? 'client';
+                    
+                    // L'admin peut voir :
+                    // 1. Les employés de sa propre entreprise (companyId = adminCompanyId)
+                    // 2. Les clients (pas de companyId ou companyId = adminCompanyId)
+                    bool canView = false;
+                    
+                    if (userRole == 'employee') {
+                      // Employé : doit être de la même entreprise
+                      canView = userCompanyId == companyId;
+                    } else if (userRole == 'client') {
+                      // Client : peut être vu par l'admin (pas de restriction d'entreprise pour les clients)
+                      canView = true;
+                    } else {
+                      // Admin, super-admin : ne peut pas être vu
+                      canView = false;
+                    }
+                    
+                    return canView;
+                  }).toList();
+                  
+                  if (filteredUsers.isEmpty) {
                     return Center(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -1854,10 +2176,18 @@ class _ModernAllUsersPage extends StatelessWidget {
                           Icon(Icons.people_outline, size: 64, color: Colors.grey[400]),
                           const SizedBox(height: 16),
                           Text(
-                            'Aucun utilisateur',
+                            'Aucun utilisateur trouvé',
                             style: GoogleFonts.poppins(
                               fontSize: 18,
                               fontWeight: FontWeight.w600,
+                              color: Colors.grey[600],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Aucun employé ou client dans cette entreprise',
+                            style: GoogleFonts.poppins(
+                              fontSize: 14,
                               color: Colors.grey[600],
                             ),
                           ),
@@ -1865,8 +2195,9 @@ class _ModernAllUsersPage extends StatelessWidget {
                       ),
                     );
                   }
+                  
                   return Column(
-                    children: users.map((user) {
+                    children: filteredUsers.map((user) {
                       final userData = user.data() as Map<String, dynamic>;
                       final role = userData['role'] ?? 'client';
                       final nom = userData['nom'] ?? 'Nom inconnu';
@@ -1910,7 +2241,7 @@ class _ModernUserCard extends StatelessWidget {
   IconData _getRoleIcon() {
     switch (userRole) {
       case 'admin':
-        return Icons.admin_panel_settings_rounded;
+        return Icons.person_rounded; // Masquer l'icône admin
       case 'employee':
         return Icons.person_rounded;
       default:
@@ -1921,7 +2252,7 @@ class _ModernUserCard extends StatelessWidget {
   String _getRoleText() {
     switch (userRole) {
       case 'admin':
-        return 'Admin';
+        return 'Utilisateur'; // Masquer le rôle admin
       case 'employee':
         return 'Employé';
       default:
@@ -1932,7 +2263,7 @@ class _ModernUserCard extends StatelessWidget {
   Color _getRoleColor() {
     switch (userRole) {
       case 'admin':
-        return const Color(0xFFE91E63);
+        return const Color(0xFF2196F3); // Masquer la couleur admin
       case 'employee':
         return const Color(0xFFFF9800);
       default:
@@ -2051,13 +2382,53 @@ class _ModernUserCard extends StatelessWidget {
                       ),
                       Column(
                         children: [
+                          // Bouton d'édition - seulement pour les employés et clients
                           IconButton(
-                            icon: Icon(Icons.edit_rounded, color: roleColor, size: 20),
-                            onPressed: () {},
+                            icon: Icon(
+                              Icons.edit_rounded, 
+                              color: (userRole == 'employee' || userRole == 'client') 
+                                  ? roleColor 
+                                  : Colors.grey[400], 
+                              size: 20
+                            ),
+                            onPressed: (userRole == 'employee' || userRole == 'client') 
+                                ? () {
+                                    // TODO: Implémenter l'édition
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('Édition de $userName'),
+                                        backgroundColor: roleColor,
+                                      ),
+                                    );
+                                  }
+                                : null, // Désactivé pour les admins
+                            tooltip: (userRole == 'employee' || userRole == 'client') 
+                                ? 'Modifier $userName'
+                                : 'Modification non autorisée',
                           ),
+                          // Bouton de suppression - seulement pour les employés et clients
                           IconButton(
-                            icon: const Icon(Icons.delete_rounded, color: Colors.red, size: 20),
-                            onPressed: () {},
+                            icon: Icon(
+                              Icons.delete_rounded, 
+                              color: (userRole == 'employee' || userRole == 'client') 
+                                  ? Colors.red 
+                                  : Colors.grey[400], 
+                              size: 20
+                            ),
+                            onPressed: (userRole == 'employee' || userRole == 'client') 
+                                ? () {
+                                    // TODO: Implémenter la suppression
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('Suppression de $userName'),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                  }
+                                : null, // Désactivé pour les admins
+                            tooltip: (userRole == 'employee' || userRole == 'client') 
+                                ? 'Supprimer $userName'
+                                : 'Suppression non autorisée',
                           ),
                         ],
                       ),
@@ -2074,6 +2445,12 @@ class _ModernUserCard extends StatelessWidget {
 } 
 
 class _ModernBusinessHoursPage extends StatelessWidget {
+  final Future<String> companyIdFuture;
+  
+  const _ModernBusinessHoursPage({
+    required this.companyIdFuture,
+  });
+
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -2174,13 +2551,16 @@ class _ModernBusinessHoursPage extends StatelessWidget {
                   borderRadius: BorderRadius.circular(16),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(16),
-                    onTap: () {
+                    onTap: () async {
+                      final companyId = await companyIdFuture;
+                      if (companyId.isNotEmpty) {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (context) => const BusinessHoursPage(),
+                            builder: (context) => BusinessHoursPage(companyId: companyId),
                         ),
                       );
+                      }
                     },
                     child: Padding(
                       padding: const EdgeInsets.all(20),

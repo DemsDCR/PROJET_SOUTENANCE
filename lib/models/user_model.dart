@@ -6,6 +6,7 @@ class UserModel {
   final String email;
   final String role;
   final String? specialite;
+  final String? companyId; // null si client ou super-admin
 
   UserModel({
     required this.id,
@@ -13,6 +14,7 @@ class UserModel {
     required this.email,
     required this.role,
     this.specialite,
+    this.companyId,
   });
 
   factory UserModel.fromMap(Map<String, dynamic> map, String id) {
@@ -22,6 +24,7 @@ class UserModel {
       email: map['email'] ?? '',
       role: map['role'] ?? '',
       specialite: map['specialite'],
+      companyId: map['companyId'],
     );
   }
 
@@ -31,6 +34,7 @@ class UserModel {
       'email': email,
       'role': role,
       'specialite': specialite,
+      'companyId': companyId,
     };
   }
 }

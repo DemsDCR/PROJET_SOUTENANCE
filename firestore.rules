@@ -1,19 +1,97 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // This rule allows anyone with your Firestore database reference to view, edit,
-    // and delete all data in your Firestore database. It is useful for getting
-    // started, but it is configured to expire after 30 days because it
-    // leaves your app open to attackers. At that time, all client
-    // requests to your Firestore database will be denied.
-    //
-    // Make sure to write security rules for your app before that time, or else
-    // all client requests to your Firestore database will be denied until you Update
-    // your rules
-    match /{document=**} {
-      allow read, write: if request.time < timestamp.date(2025, 8, 2);
+    // Collection users (super-admins et clients)
+    match /users/{userId} {
+      // L'utilisateur peut lire et modifier ses propres données
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+      
+      // Les super-admins peuvent lire tous les utilisateurs
+      allow read: if request.auth != null && 
+        (resource.data.role == 'super-admin' || 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super-admin');
+      
+      // Les super-admins peuvent créer des utilisateurs
+      allow create: if request.auth != null && 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super-admin';
+    }
+    
+    // Collection companies
+    match /companies/{companyId} {
+      // Lecture publique des entreprises actives
+      allow read: if resource.data.status == 'active';
+      
+      // Écriture réservée aux super-admins
+      allow write: if request.auth != null && 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super-admin';
+      
+      // Sous-collection users
+      match /users/{userId} {
+        // L'utilisateur peut lire ses propres données
+        allow read: if request.auth != null && request.auth.uid == userId;
+        
+        // Les admins de l'entreprise peuvent lire tous les utilisateurs
+        allow read: if request.auth != null && 
+          get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.role == 'admin';
+        
+        // L'utilisateur peut modifier ses propres données
+        allow write: if request.auth != null && request.auth.uid == userId;
+        
+        // Les admins peuvent créer/modifier/supprimer des utilisateurs
+        allow write: if request.auth != null && 
+          get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.role == 'admin';
+      }
+      
+      // Sous-collection services
+      match /services/{serviceId} {
+        // Lecture publique des services de l'entreprise
+        allow read: if resource.data.companyId == companyId;
+        
+        // Écriture réservée aux admins de l'entreprise
+        allow write: if request.auth != null && 
+          get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.role == 'admin';
+      }
+      
+      // Sous-collection appointments
+      match /appointments/{appointmentId} {
+        // Le client peut lire et modifier ses propres rendez-vous
+        allow read, write: if request.auth != null && 
+          resource.data.userId == request.auth.uid;
+        
+        // L'employé peut lire et modifier ses propres rendez-vous
+        allow read, write: if request.auth != null && 
+          resource.data.employeeId == request.auth.uid;
+        
+        // Les admins peuvent lire et modifier tous les rendez-vous de l'entreprise
+        allow read, write: if request.auth != null && 
+          get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.role == 'admin';
+      }
+    }
+    
+    // Règles pour les collections globales (maintenues pour la compatibilité)
+    match /services/{serviceId} {
+      // Lecture publique
+      allow read: if true;
+      
+      // Écriture réservée aux admins de l'entreprise correspondante
+      allow write: if request.auth != null && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super-admin' ||
+         get(/databases/$(database)/documents/companies/$(resource.data.companyId)/users/$(request.auth.uid)).data.role == 'admin');
+    }
+    
+    match /appointments/{appointmentId} {
+      // Le client peut lire et modifier ses propres rendez-vous
+      allow read, write: if request.auth != null && 
+        resource.data.userId == request.auth.uid;
+      
+      // L'employé peut lire et modifier ses propres rendez-vous
+      allow read, write: if request.auth != null && 
+        resource.data.employeeId == request.auth.uid;
+      
+      // Les admins peuvent lire et modifier tous les rendez-vous de leur entreprise
+      allow read, write: if request.auth != null && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super-admin' ||
+         get(/databases/$(database)/documents/companies/$(resource.data.companyId)/users/$(request.auth.uid)).data.role == 'admin');
     }
   }
 }

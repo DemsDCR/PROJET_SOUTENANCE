@@ -3,7 +3,12 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class BusinessHoursView extends StatelessWidget {
-  const BusinessHoursView({Key? key}) : super(key: key);
+  final String companyId; // Ajout du companyId requis
+  
+  const BusinessHoursView({
+    Key? key,
+    required this.companyId,
+  }) : super(key: key);
 
   static const List<String> daysOrder = [
     'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'
@@ -16,26 +21,90 @@ class BusinessHoursView extends StatelessWidget {
         title: const Text('Horaires PME'),
         backgroundColor: const Color(0xFF64B5F6),
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance.collection('horaires_pme').snapshots(),
+      body: StreamBuilder<DocumentSnapshot>(
+        stream: FirebaseFirestore.instance
+            .collection('companies')
+            .doc(companyId)
+            .snapshots(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
-          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+          
+          if (!snapshot.hasData || !snapshot.data!.exists) {
             return Center(
-              child: Text(
-                'Aucun horaire déclaré.',
-                style: GoogleFonts.poppins(fontSize: 16, color: Colors.grey[600]),
+              child: Column(
+                children: [
+                  Icon(Icons.business_outlined, size: 64, color: Colors.grey[400]),
+                  const SizedBox(height: 16),
+                  Text(
+                    'PME non trouvée',
+                    style: GoogleFonts.poppins(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey[600],
+                    ),
+                  ),
+                ],
               ),
             );
           }
-          // Trie les horaires selon l'ordre des jours
-          final horaires = snapshot.data!.docs
-              .map((doc) => doc.data() as Map<String, dynamic>)
-              .toList();
-          horaires.sort((a, b) =>
-              daysOrder.indexOf(a['jour'] ?? '') - daysOrder.indexOf(b['jour'] ?? ''));
+          
+          final companyData = snapshot.data!.data() as Map<String, dynamic>?;
+          final businessHours = companyData?['businessHours'] as Map<String, dynamic>? ?? {};
+          
+          if (businessHours.isEmpty) {
+            return Center(
+              child: Column(
+                children: [
+                  Icon(Icons.access_time, size: 64, color: Colors.grey[400]),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Aucun horaire configuré',
+                    style: GoogleFonts.poppins(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey[600],
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Cette PME n\'a pas encore configuré ses horaires d\'ouverture',
+                    style: GoogleFonts.poppins(
+                      fontSize: 14,
+                      color: Colors.grey[500],
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            );
+          }
+
+          // Créer une liste des jours avec leurs horaires
+          final List<Map<String, dynamic>> horaires = [];
+          
+          for (final day in daysOrder) {
+            final dayKey = _getDayKey(day);
+            final dayData = businessHours[dayKey] as Map<String, dynamic>?;
+            
+            if (dayData != null) {
+              horaires.add({
+                'jour': day,
+                'open': dayData['open'] ?? '',
+                'close': dayData['close'] ?? '',
+                'isOpen': dayData['isOpen'] ?? false,
+              });
+            } else {
+              horaires.add({
+                'jour': day,
+                'open': '',
+                'close': '',
+                'isOpen': false,
+              });
+            }
+          }
 
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -44,7 +113,8 @@ class BusinessHoursView extends StatelessWidget {
                 final jour = (data['jour'] ?? 'Jour').toString();
                 final ouverture = (data['open'] ?? '').toString();
                 final fermeture = (data['close'] ?? '').toString();
-                final isClosed = (ouverture.isEmpty || fermeture.isEmpty || ouverture == fermeture);
+                final isOpen = data['isOpen'] ?? false;
+                final isClosed = !isOpen || (ouverture.isEmpty && fermeture.isEmpty);
 
                 return Card(
                   elevation: 2,
@@ -87,5 +157,19 @@ class BusinessHoursView extends StatelessWidget {
         },
       ),
     );
+  }
+  
+  /// Convertir le nom français du jour en clé pour la base de données
+  String _getDayKey(String dayName) {
+    switch (dayName) {
+      case 'Lundi': return 'monday';
+      case 'Mardi': return 'tuesday';
+      case 'Mercredi': return 'wednesday';
+      case 'Jeudi': return 'thursday';
+      case 'Vendredi': return 'friday';
+      case 'Samedi': return 'saturday';
+      case 'Dimanche': return 'sunday';
+      default: return dayName.toLowerCase();
+    }
   }
 } 

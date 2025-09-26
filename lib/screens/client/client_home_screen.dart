@@ -1,20 +1,41 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
-import '../../models/service_model.dart';
-import '../../models/user_model.dart';
-import '../../models/appointment_model.dart';
-import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
+import 'package:intl/intl.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'dart:convert';
+import 'package:rende_vous/services/auth_service.dart';
+import 'package:rende_vous/services/company_service.dart';
+import 'package:rende_vous/services/availability_service.dart';
+import 'package:rende_vous/models/appointment_model.dart';
+import 'package:rende_vous/models/company_model.dart';
+import 'package:rende_vous/models/service_model.dart';
+import 'package:rende_vous/models/user_model.dart';
+import 'package:rende_vous/models/availability_model.dart';
+import 'package:rende_vous/utils/price_converter.dart';
+import 'package:rende_vous/utils/admin_permissions.dart';
+import 'package:rende_vous/screens/auth/login_screen.dart';
+import 'package:rende_vous/screens/client/company_selection_screen.dart';
+import 'package:rende_vous/screens/client/client_notifications_screen.dart';
+import 'package:rende_vous/screens/client/client_welcome_screen.dart';
 import './business_hours_view.dart';
 import '../../services/firebase_initializer.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
+import '../../services/firestore_service.dart';
+import '../../services/notification_service.dart';
 import '../../models/notification_model.dart';
-import 'client_notifications_screen.dart';
+import 'client_appointments_screen.dart';
 
 class ClientHomeScreen extends StatefulWidget {
-  const ClientHomeScreen({super.key});
+  final String selectedCompanyId;
+  final String selectedCompanyName;
+  
+  const ClientHomeScreen({
+    super.key, 
+    required this.selectedCompanyId,
+    required this.selectedCompanyName,
+  });
 
   @override
   State<ClientHomeScreen> createState() => _ClientHomeScreenState();
@@ -29,6 +50,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
   final Color warningColor = const Color(0xFFFF9800);
   final Color infoColor = const Color(0xFF2196F3);
   
+  final AuthService _authService = AuthService();
+  final NotificationService _notificationService = NotificationService();
+  
   String clientName = 'Client';
   String clientEmail = '';
   List<ServiceModel> services = [];
@@ -37,6 +61,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
   bool isLoading = true;
   int selectedIndex = 0;
   int unreadNotifications = 0;
+  
+  // Variables pour les disponibilités
+  List<Map<String, dynamic>> availableSlots = [];
+  String? selectedAvailabilityId;
 
   final List<_NavigationItem> navItems = [
     _NavigationItem("Accueil", Icons.home),
@@ -60,77 +88,96 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
   @override
   void initState() {
     super.initState();
+    
+    // Optimisation des animations avec des durées réduites
     _animationController = AnimationController(
-      duration: const Duration(milliseconds: 800),
+      duration: const Duration(milliseconds: 400), // Réduit de 800ms à 400ms
       vsync: this,
     );
     _staggeredController = AnimationController(
-      duration: const Duration(milliseconds: 1200),
+      duration: const Duration(milliseconds: 600), // Réduit de 1200ms à 600ms
       vsync: this,
     );
     
+    // Utilisation de courbes plus performantes
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOut), // Plus rapide que easeInOut
     );
     
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.3),
+      begin: const Offset(0, 0.2), // Réduit le déplacement
       end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOutCubic));
+    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut));
     
-    _scaleAnimation = Tween<double>(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.elasticOut),
+    _scaleAnimation = Tween<double>(begin: 0.9, end: 1.0).animate( // Réduit l'échelle
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
     );
+
+    // Démarrer les animations immédiatement
+    _animationController.forward();
+    _staggeredController.forward();
     
     _registerFcmToken();
     _loadClientInfo();
     _loadServices();
     _loadEmployees();
     _loadMyAppointments();
-    _animationController.forward();
-    _staggeredController.forward();
     _listenNotifications();
   }
 
   void _listenNotifications() {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    FirebaseFirestore.instance
-      .collection('notifications')
-      .where('userId', isEqualTo: user.uid)
-      .where('read', isEqualTo: false)
-      .snapshots()
-      .listen((snapshot) {
-        setState(() {
-          unreadNotifications = snapshot.docs.length;
-        });
-        
-        // Supprimer automatiquement les notifications lues après 5 secondes
-        for (var doc in snapshot.docs) {
-          if (doc['read'] == true) {
-            Future.delayed(Duration(seconds: 5), () async {
-              try {
-                await doc.reference.delete();
-                
-            } catch (e) {
-              // Gestion silencieuse de l'erreur
-              }
-            });
-          }
+    final user = _authService.currentUser;
+    if (user == null || widget.selectedCompanyId.isEmpty) return;
+    
+    try {
+      // Utiliser le service de notifications pour l'écoute en temps réel
+      _notificationService
+          .listenToNotifications(
+            userId: user.uid,
+            companyId: widget.selectedCompanyId,
+            unreadOnly: true,
+          )
+          .listen((notifications) {
+        if (mounted) {
+          setState(() {
+            unreadNotifications = notifications.length;
+          });
+        }
+      }, onError: (error) {
+        print(' Erreur lors de l\'écoute des notifications: $error');
+        // Réessayer immédiatement sans délai
+        if (mounted) {
+          _listenNotifications();
         }
       });
+    } catch (e) {
+      print(' Erreur lors de l\'initialisation de l\'écoute des notifications: $e');
+    }
   }
 
   Future<void> _registerFcmToken() async {
-    final user = FirebaseAuth.instance.currentUser;
+    final user = _authService.currentUser;
     if (user == null) return;
-    final token = await FirebaseMessaging.instance.getToken();
-    if (token != null) {
-      await FirebaseFirestore.instance.collection('users').doc(user.uid).update({
-        'fcmToken': token,
-      });
+    
+    try {
+      // Utiliser le service de notifications pour enregistrer le token
+      await _notificationService.registerFcmToken(
+        user.uid,
+        companyId: widget.selectedCompanyId,
+      );
+      
+      // Demander les permissions de notification
+      await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      
+      print(' Token FCM enregistré et permissions accordées');
+    } catch (e) {
+      print(' Erreur lors de l\'enregistrement du token FCM: $e');
+      // Continuer même en cas d'erreur pour ne pas bloquer l'application
     }
-    await FirebaseMessaging.instance.requestPermission();
   }
 
   @override
@@ -163,7 +210,18 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
 
   Future<void> _loadServices() async {
     try {
-      final snapshot = await FirebaseFirestore.instance.collection('services').get();
+      if (widget.selectedCompanyId == null || widget.selectedCompanyId!.isEmpty) {
+        setState(() {
+          services = [];
+        });
+        return;
+      }
+      
+      final snapshot = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(widget.selectedCompanyId)
+          .collection('services')
+          .get();
       setState(() {
         services = snapshot.docs.map((doc) => ServiceModel.fromMap(doc.data(), doc.id)).toList();
       });
@@ -174,7 +232,16 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
 
   Future<void> _loadEmployees() async {
     try {
+      if (widget.selectedCompanyId == null || widget.selectedCompanyId!.isEmpty) {
+        setState(() {
+          employees = [];
+        });
+        return;
+      }
+      
       final snapshot = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(widget.selectedCompanyId)
           .collection('users')
           .where('role', isEqualTo: 'employee')
           .get();
@@ -192,7 +259,16 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
+        if (widget.selectedCompanyId == null || widget.selectedCompanyId!.isEmpty) {
+          setState(() {
+            myAppointments = [];
+          });
+          return;
+        }
+        
         final snapshot = await FirebaseFirestore.instance
+            .collection('companies')
+            .doc(widget.selectedCompanyId)
             .collection('appointments')
             .where('userId', isEqualTo: user.uid)
             .get();
@@ -207,7 +283,6 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
         isLoading = false;
       });
       // Relancer l'animation après le chargement
-      _animationController.reset();
       _animationController.forward();
     }
   }
@@ -221,6 +296,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
       }
     });
   }
+
+
 
   @override
   Widget build(BuildContext context) {
@@ -239,13 +316,26 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
       child: Scaffold(
         backgroundColor: backgroundColor,
         appBar: AppBar(
-          title: Text(
-            'Espace Client',
-            style: GoogleFonts.poppins(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w600,
-            ),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Espace Client',
+                style: GoogleFonts.poppins(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                widget.selectedCompanyName,
+                style: GoogleFonts.poppins(
+                  color: Colors.white70,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+            ],
           ),
           backgroundColor: primaryColor,
           elevation: 0,
@@ -265,6 +355,25 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                 color: Colors.white.withOpacity(0.2),
                 borderRadius: BorderRadius.circular(12),
               ),
+              child: IconButton(
+                icon: const Icon(Icons.business_rounded, color: Colors.white),
+                onPressed: () {
+                  Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const CompanySelectionScreen(),
+                    ),
+                  );
+                },
+                tooltip: 'Changer de PME',
+              ),
+            ),
+            Container(
+              margin: const EdgeInsets.only(right: 8),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: Stack(
                 children: [
                   IconButton(
@@ -272,7 +381,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                     onPressed: () {
                       Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (context) => ClientNotificationsScreen()),
+                        MaterialPageRoute(builder: (context) => ClientNotificationsScreen(companyId: widget.selectedCompanyId)),
                       );
                     },
                     tooltip: 'Notifications',
@@ -305,9 +414,45 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
               child: IconButton(
                 icon: const Icon(Icons.logout, color: Colors.white),
                 onPressed: () async {
-                  await FirebaseAuth.instance.signOut();
-                  if (mounted) {
-                    Navigator.pushReplacementNamed(context, '/login');
+                  try {
+                    // Afficher le dialog de chargement
+                    showDialog(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (context) => const Center(child: CircularProgressIndicator()),
+                    );
+                    
+                    // Déconnexion avec gestion d'erreur Firebase
+                    try {
+                      await _authService.signOut();
+                    } catch (firebaseError) {
+                      print('Erreur Firebase lors de la déconnexion: $firebaseError');
+                      // Continuer même en cas d'erreur Firebase
+                    }
+                    
+                    if (mounted) {
+                      // Fermer le dialog
+                      Navigator.of(context).pop();
+                      
+                      // Nettoyer la navigation et rediriger
+                      Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      // Fermer le dialog en cas d'erreur
+                      Navigator.of(context).pop();
+                      
+                      // Afficher l'erreur et rediriger quand même
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Erreur lors de la déconnexion: $e'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                      
+                      // Rediriger vers login
+                      Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                    }
                   }
                 },
                 tooltip: 'Déconnexion',
@@ -442,10 +587,37 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                             ),
                           ),
                           selected: selectedIndex == index,
-                          onTap: () {
-                            if (index == 6) { // Déconnexion
-                              FirebaseAuth.instance.signOut();
-                              Navigator.pushReplacementNamed(context, '/login');
+                          onTap: () async {
+                            if (index == 7) { // Déconnexion (index ajusté)
+                              try {
+                                // Afficher le dialog de chargement
+                                showDialog(
+                                  context: context,
+                                  barrierDismissible: false,
+                                  builder: (context) => const Center(child: CircularProgressIndicator()),
+                                );
+                                
+                                // Déconnexion avec gestion d'erreur Firebase
+                                try {
+                                  await _authService.signOut();
+                                } catch (firebaseError) {
+                                  print('Erreur Firebase lors de la déconnexion: $firebaseError');
+                                  // Continuer même en cas d'erreur Firebase
+                                }
+                                
+                                if (mounted) {
+                                  // Fermer le dialog
+                                  Navigator.of(context).pop();
+                                  
+                                  // Nettoyer la navigation et rediriger
+                                  Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                }
+                              } catch (e) {
+                                // Gestion d'erreur supplémentaire
+                                if (mounted) {
+                                  Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                }
+                              }
                             } else {
                               setState(() => selectedIndex = index);
                               Navigator.pop(context);
@@ -489,7 +661,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (context) => const BusinessHoursView(),
+                          builder: (context) => BusinessHoursView(companyId: widget.selectedCompanyId),
                         ),
                       );
                     },
@@ -519,17 +691,21 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                   isLoading: isLoading,
                   staggeredController: _staggeredController,
                 ),
-                _ModernMyAppointmentsPage(
-                  myAppointments: myAppointments,
-                  onEdit: showEditAppointmentDialog,
-                  onRefresh: loadMyAppointments,
+                ClientAppointmentsScreen(
+                  companyId: widget.selectedCompanyId,
+                  clientId: _authService.currentUser?.uid ?? '',
                 ),
-                _ModernBookingPage(key: ValueKey(selectedIndex == 2 ? DateTime.now().millisecondsSinceEpoch : 'other')),
+                _ModernBookingPage(
+                  key: ValueKey(selectedIndex == 2 ? DateTime.now().millisecondsSinceEpoch : 'other'),
+                  selectedCompanyId: widget.selectedCompanyId,
+                  selectedCompanyName: widget.selectedCompanyName,
+                ),
                 _ModernServicesPage(services: services),
                 _ModernEmployeesPage(employees: employees),
                 _ModernProfilePage(
                   clientName: clientName,
                   clientEmail: clientEmail,
+                  authService: _authService,
                 ),
                 Container(), // Déconnexion (vide)
               ],
@@ -807,6 +983,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                   userId: appointment.userId,
                   serviceId: appointment.serviceId,
                   employeeId: appointment.employeeId,
+                  companyId: widget.selectedCompanyId ?? '',
+                  availabilityId: appointment.availabilityId,
                   dateTime: updatedDateTime,
                   statut: appointment.statut,
                   notes: notesController.text,
@@ -938,6 +1116,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
     final total = t.hour * 60 + t.minute + minutes;
     return TimeOfDay(hour: total ~/ 60, minute: total % 60);
   }
+
+
 }
 
 class _NavigationItem {
@@ -1416,255 +1596,15 @@ class _ModernActionCardState extends State<_ModernActionCard>
   }
 }
 
-class _ModernMyAppointmentsPage extends StatelessWidget {
-  final List<AppointmentModel> myAppointments;
-  final void Function(AppointmentModel) onEdit;
-  final VoidCallback onRefresh;
-
-  const _ModernMyAppointmentsPage({
-    required this.myAppointments,
-    required this.onEdit,
-    required this.onRefresh,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        // Fond dégradé
-        Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [const Color(0xFF667EEA).withOpacity(0.12), const Color(0xFF764BA2).withOpacity(0.10), Colors.white],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-        ),
-        SingleChildScrollView(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // En-tête modernisé
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(28),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [const Color(0xFF667EEA), const Color(0xFF764BA2)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(18),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF667EEA).withOpacity(0.10),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 32,
-                      backgroundColor: Colors.white.withOpacity(0.18),
-                      child: const Icon(Icons.calendar_today_rounded, color: Colors.white, size: 32),
-                    ),
-                    const SizedBox(width: 18),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Mes rendez-vous',
-                            style: GoogleFonts.poppins(
-                              color: Colors.white,
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Consultez vos rendez-vous',
-                            style: GoogleFonts.poppins(
-                              color: Colors.white70,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
-              // Liste des rendez-vous
-              if (myAppointments.isEmpty)
-                Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.calendar_today_outlined, size: 64, color: Colors.grey[400]),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Aucun rendez-vous',
-                        style: GoogleFonts.poppins(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey[700],
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                Column(
-                  children: myAppointments.map((appointment) {
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF667EEA).withOpacity(0.15),
-                            blurRadius: 15,
-                            offset: const Offset(0, 6),
-                            spreadRadius: 1,
-                          ),
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.05),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                        border: Border.all(color: const Color(0xFF667EEA).withOpacity(0.1), width: 1),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(16),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () {},
-                          child: Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [const Color(0xFF667EEA).withOpacity(0.1), const Color(0xFF667EEA).withOpacity(0.05)],
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                    ),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: const Icon(
-                                    Icons.calendar_today_rounded,
-                                    size: 24,
-                                    color: Color(0xFF667EEA),
-                                  ),
-                                ),
-                                const SizedBox(width: 16),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'RDV #${appointment.id.substring(0, 8)}',
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.grey[700],
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        appointment.dateTime != null 
-                                            ? DateFormat('dd/MM/yyyy à HH:mm').format(appointment.dateTime!)
-                                            : 'Date non définie',
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 12,
-                                          color: Colors.grey[700],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.edit_rounded, color: Color(0xFF667EEA), size: 20),
-                                  onPressed: () {
-                                    onEdit(appointment);
-                                  },
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_rounded, color: Colors.red, size: 20),
-                                  onPressed: () async {
-                                    showDialog(
-                                      context: context,
-                                      builder: (context) => AlertDialog(
-                                        title: Text(
-                                          'Annuler le rendez-vous',
-                                          style: GoogleFonts.poppins(
-                                            fontWeight: FontWeight.bold,
-                                            color: Colors.red,
-                                          ),
-                                        ),
-                                        content: Text(
-                                          'Êtes-vous sûr de vouloir annuler ce rendez-vous ?',
-                                          style: GoogleFonts.poppins(),
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () => Navigator.pop(context),
-                                            child: Text('Non'),
-                                          ),
-                                          ElevatedButton(
-                                            onPressed: () async {
-                                              Navigator.pop(context);
-                                              try {
-                                                final firebaseInitializer = FirebaseInitializer();
-                                                await firebaseInitializer.deleteAppointment(appointment.id);
-                                                ScaffoldMessenger.of(context).showSnackBar(
-                                                  const SnackBar(content: Text('Rendez-vous annulé'), backgroundColor: Colors.red),
-                                                );
-                                                onRefresh();
-                                              } catch (e) {
-                                                ScaffoldMessenger.of(context).showSnackBar(
-                                                  SnackBar(content: Text('Erreur lors de l\'annulation : ' + e.toString()), backgroundColor: Colors.red),
-                                                );
-                                              }
-                                            },
-                                            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                                            child: Text('Oui, annuler'),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _ModernBookingPage extends StatefulWidget {
-  const _ModernBookingPage({Key? key}) : super(key: key);
+  final String? selectedCompanyId;
+  final String? selectedCompanyName;
+  
+  const _ModernBookingPage({
+    Key? key, 
+    this.selectedCompanyId,
+    this.selectedCompanyName,
+  }) : super(key: key);
 
   @override
   State<_ModernBookingPage> createState() => _ModernBookingPageState();
@@ -1684,6 +1624,10 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
   // Ajout pour la gestion des créneaux disponibles
   List<TimeOfDay> availableTimes = [];
   bool isLoadingAvailabilities = false;
+  
+  // Variables pour les disponibilités
+  List<Map<String, dynamic>> availableSlots = [];
+  String? selectedAvailabilityId;
 
   @override
   void initState() {
@@ -1693,12 +1637,37 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
 
   Future<void> _loadData() async {
     try {
-      // Charger les services
-      final servicesSnapshot = await FirebaseFirestore.instance.collection('services').get();
+      // Charger directement les données de la PME connectée
+      if (widget.selectedCompanyId != null && widget.selectedCompanyId!.isNotEmpty) {
+        await _loadCompanyData(widget.selectedCompanyId!);
+      } else {
+        setState(() {
+          isLoading = false;
+        });
+      }
+    } catch (e) {
+      print('Erreur lors du chargement des données: $e');
+      if (!mounted) return;
+      setState(() {
+        isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadCompanyData(String companyId) async {
+    try {
+      // Charger les services de la PME connectée
+      final servicesSnapshot = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('services')
+          .get();
       final servicesList = servicesSnapshot.docs.map((doc) => ServiceModel.fromMap(doc.data(), doc.id)).toList();
       
-      // Charger les employés
+      // Charger les employés de la PME connectée
       final employeesSnapshot = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
           .collection('users')
           .where('role', isEqualTo: 'employee')
           .get();
@@ -1709,9 +1678,15 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         services = servicesList;
         employees = employeesList;
         isLoading = false;
+        // Réinitialiser les sélections
+        selectedService = null;
+        selectedEmployee = null;
+        selectedDate = null;
+        selectedTime = null;
+        selectedNotes = null;
       });
     } catch (e) {
-      print('Erreur lors du chargement des données: $e');
+      print('Erreur lors du chargement des données de la PME: $e');
       if (!mounted) return;
       setState(() {
         isLoading = false;
@@ -1736,230 +1711,313 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
             ),
           ),
           const SizedBox(height: 24),
-          DropdownButtonFormField<ServiceModel>(
-            decoration: InputDecoration(
-              labelText: 'Service',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              prefixIcon: Icon(Icons.design_services, color: const Color(0xFF4CAF50)),
+          
+          // En-tête de la PME connectée
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF4CAF50).withOpacity(0.1),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
-            value: selectedService,
-            items: services.map((service) {
-              return DropdownMenuItem(
-                value: service,
-                child: Container(
-                  width: double.infinity,
-                  child: Text(
-                    '${service.nom} - ${service.prix} FCFA',
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.poppins(fontSize: 14),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF4CAF50).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.business_rounded,
+                    color: const Color(0xFF4CAF50),
+                    size: 24,
                   ),
                 ),
-              );
-            }).toList(),
-            onChanged: (value) {
-              setState(() {
-                selectedService = value;
-                selectedTime = null;
-              });
-              fetchAvailableTimes();
-            },
-            isExpanded: true,
-          ),
-          const SizedBox(height: 16),
-          // Sélection de l'employé
-          DropdownButtonFormField<UserModel>(
-            decoration: InputDecoration(
-              labelText: 'Employé',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              prefixIcon: Icon(Icons.person, color: const Color(0xFF4CAF50)),
-            ),
-            value: selectedEmployee,
-            items: employees.map((employee) {
-              return DropdownMenuItem(
-                value: employee,
-                child: Container(
-                  width: double.infinity,
-                  child: Text(
-                    employee.nom,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.poppins(fontSize: 14),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'PME sélectionnée',
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.grey[600],
+                        ),
+                      ),
+                      Text(
+                        widget.selectedCompanyName ?? 'PME',
+                        style: GoogleFonts.poppins(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey[800],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              );
-            }).toList(),
-            onChanged: selectedService == null ? null : (value) {
-              setState(() {
-                selectedEmployee = value;
-                selectedTime = null;
-              });
-              fetchAvailableTimes();
-            },
-            isExpanded: true,
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
-          // Sélection de la date
-          AbsorbPointer(
-            absorbing: selectedService == null || selectedEmployee == null,
-            child: InkWell(
-              onTap: selectedService == null || selectedEmployee == null ? null : () async {
-                if (selectedEmployee == null || selectedEmployee!.id.isEmpty || selectedEmployee!.id.length < 20) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Aucun employé sélectionné ou identifiant Firestore invalide.')),
-                  );
-                  return;
-                }
-        
-                final today = DateTime.now();
-                final lastDay = today.add(Duration(days: 30));
-                final availSnapshot = await FirebaseFirestore.instance
-                  .collection('availabilities')
-                  .where('employeeId',isEqualTo:selectedEmployee!.id)
-                  .get();
-                final Set<String> availableDates = {};
-                for (var doc in availSnapshot.docs) {
-                  final data = doc.data();
-                  final date = data['date'];
-                  if (date == null) {
-                    continue;
-                  }
-                  if (date is! String) {
-                    continue;
-                  }
-                  if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
-                    availableDates.add(date);
-                  } else {
-                  }
-                }
-                if (availableDates.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Aucune date disponible ou créneaux mal formés pour cet employé.')),
-                  );
-                  return;
-                }
-                // Trouver la première date disponible après aujourd'hui
-                DateTime initialDate = today;
-                while (!availableDates.contains(DateFormat('yyyy-MM-dd').format(initialDate)) && 
-                      initialDate.isBefore(lastDay)) {
-                  initialDate = initialDate.add(const Duration(days: 1));
-                }
-                
-                // Si aucune date valide n'est trouvée, afficher un message
-                if (!availableDates.contains(DateFormat('yyyy-MM-dd').format(initialDate))) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Aucune date disponible dans la période sélectionnée.')),
-                  );
-                  return;
-                }
-
-                final date = await showDatePicker(
-                  context: context,
-                  initialDate: initialDate,
-                  firstDate: today,
-                  lastDate: lastDay,
-                  selectableDayPredicate: (date) {
-                    final dateStr = DateFormat('yyyy-MM-dd').format(date);
-                    return availableDates.contains(dateStr);
-                  },
-                );
-                if (date != null) {
-                  setState(() {
-                    selectedDate = date;
-                    selectedTime = null;
-                  });
-                  fetchAvailableTimes();
-                }
-              },
-              child: Container(
-                padding: EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.grey),
+          
+          const SizedBox(height: 24),
+          
+          // Affichage des champs de prise de rendez-vous
+          // Indicateur de chargement
+          if (isLoading) ...[
+            Container(
+              padding: const EdgeInsets.all(20),
+              child: const Center(
+                child: CircularProgressIndicator(
+                  color: Color(0xFF4CAF50),
+                ),
+              ),
+            ),
+          ] else ...[
+            // Sélection de service
+            DropdownButtonFormField<ServiceModel>(
+              decoration: InputDecoration(
+                labelText: 'Service',
+                border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Row(
-                  children: [
-                    Icon(Icons.calendar_today, color: const Color(0xFF4CAF50)),
-                    SizedBox(width: 12),
-                    Text(
-                      selectedDate != null 
-                          ? DateFormat('dd/MM/yyyy').format(selectedDate!)
-                          : 'Sélectionner une date',
-                      style: GoogleFonts.poppins(),
-                    ),
-                  ],
-                ),
+                prefixIcon: Icon(Icons.design_services, color: const Color(0xFF4CAF50)),
               ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          // Affichage des créneaux disponibles
-          if (isLoadingAvailabilities)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8.0),
-              child: CircularProgressIndicator(),
-            )
-          else if (selectedEmployee != null && selectedDate != null)
-            availableTimes.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8.0),
-                  child: Text('Aucun créneau disponible pour ce jour.', style: GoogleFonts.poppins(color: Colors.red)),
-                )
-              : DropdownButtonFormField<TimeOfDay>(
-                  decoration: InputDecoration(
-                    labelText: 'Heure du rendez-vous',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+              value: selectedService,
+              items: services.map((service) {
+                return DropdownMenuItem(
+                  value: service,
+                  child: Container(
+                    width: double.infinity,
+                    child: Text(
+                      '${service.nom} - ${service.prix} FCFA',
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(fontSize: 14),
                     ),
-                    prefixIcon: Icon(Icons.access_time, color: const Color(0xFF4CAF50)),
                   ),
-                  value: selectedTime,
-                  items: availableTimes.map((t) => DropdownMenuItem(
-                    value: t,
-                    child: Text(t.format(context)),
-                  )).toList(),
-                  onChanged: selectedService != null && selectedEmployee != null && selectedDate != null ? (t) {
-                    setState(() { selectedTime = t; });
-                  } : null,
-                  isExpanded: true,
-                ),
-          const SizedBox(height: 16),
-          // Notes
-          TextField(
-            decoration: InputDecoration(
-              labelText: 'Notes (optionnel)',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              prefixIcon: Icon(Icons.note, color: const Color(0xFF4CAF50)),
+                );
+              }).toList(),
+              onChanged: (value) {
+                setState(() {
+                  selectedService = value;
+                  selectedTime = null;
+                });
+                fetchAvailableTimes();
+              },
+              isExpanded: true,
             ),
-            maxLines: 3,
-            onChanged: (value) {
-              selectedNotes = value;
-            },
-          ),
-          const SizedBox(height: 24),
-          // Bouton de confirmation
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: selectedService != null && selectedEmployee != null && 
-                        selectedDate != null && selectedTime != null
-                  ? () => createAppointment(context)
-                  : null,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF4CAF50),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
+            const SizedBox(height: 16),
+            // Sélection de l'employé
+            DropdownButtonFormField<UserModel>(
+              decoration: InputDecoration(
+                labelText: 'Employé',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                prefixIcon: Icon(Icons.person, color: const Color(0xFF4CAF50)),
+              ),
+              value: selectedEmployee,
+              items: employees.map((employee) {
+                return DropdownMenuItem(
+                  value: employee,
+                  child: Container(
+                    width: double.infinity,
+                    child: Text(
+                      employee.nom,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(fontSize: 14),
+                    ),
+                  ),
+                );
+              }).toList(),
+              onChanged: selectedService == null ? null : (value) {
+                setState(() {
+                  selectedEmployee = value;
+                  selectedTime = null;
+                });
+                fetchAvailableTimes();
+              },
+              isExpanded: true,
+            ),
+            const SizedBox(height: 16),
+            // Sélection de la date
+            AbsorbPointer(
+              absorbing: selectedService == null || selectedEmployee == null,
+              child: InkWell(
+                onTap: selectedService == null || selectedEmployee == null ? null : () async {
+                  if (selectedEmployee == null || selectedEmployee!.id.isEmpty || selectedEmployee!.id.length < 20) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Aucun employé sélectionné ou identifiant Firestore invalide.')),
+                    );
+                    return;
+                  }
+          
+                  final today = DateTime.now();
+                  final lastDay = today.add(Duration(days: 30));
+                  final availSnapshot = await FirebaseFirestore.instance
+                    .collection('companies')
+                    .doc(widget.selectedCompanyId)
+                    .collection('users')
+                    .doc(selectedEmployee!.id)
+                    .collection('availabilities')
+                    .get();
+                  final Set<String> availableDates = {};
+                  for (var doc in availSnapshot.docs) {
+                    final data = doc.data();
+                    final date = data['date'];
+                    if (date == null) continue;
+                    
+                    // Vérifier si c'est un string au format yyyy-MM-dd
+                    if (date is String && RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+                      availableDates.add(date);
+                    }
+                  }
+                  if (availableDates.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Aucune date disponible ou créneaux mal formés pour cet employé.')),
+                    );
+                    return;
+                  }
+                  // Trouver la première date disponible après aujourd'hui
+                  DateTime initialDate = today;
+                  while (!availableDates.contains(DateFormat('yyyy-MM-dd').format(initialDate)) && 
+                        initialDate.isBefore(lastDay)) {
+                    initialDate = initialDate.add(const Duration(days: 1));
+                  }
+                  
+                  // Si aucune date valide n'est trouvée, afficher un message
+                  if (!availableDates.contains(DateFormat('yyyy-MM-dd').format(initialDate))) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Aucune date disponible dans la période sélectionnée.')),
+                    );
+                    return;
+                  }
+
+                  final date = await showDatePicker(
+                    context: context,
+                    initialDate: initialDate,
+                    firstDate: today,
+                    lastDate: lastDay,
+                    selectableDayPredicate: (date) {
+                      final dateStr = DateFormat('yyyy-MM-dd').format(date);
+                      return availableDates.contains(dateStr);
+                    },
+                  );
+                  if (date != null) {
+                    setState(() {
+                      selectedDate = date;
+                      selectedTime = null;
+                    });
+                    fetchAvailableTimes();
+                  }
+                },
+                child: Container(
+                  padding: EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.calendar_today, color: const Color(0xFF4CAF50)),
+                      SizedBox(width: 12),
+                      Text(
+                        selectedDate != null 
+                            ? DateFormat('dd/MM/yyyy').format(selectedDate!)
+                            : 'Sélectionner une date',
+                        style: GoogleFonts.poppins(),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              child: Text('Confirmer le rendez-vous', style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
             ),
-          ),
+            const SizedBox(height: 16),
+            // Affichage des créneaux disponibles
+            if (isLoadingAvailabilities)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8.0),
+                child: CircularProgressIndicator(),
+              )
+            else if (selectedEmployee != null && selectedDate != null)
+              availableTimes.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8.0),
+                    child: Text('Aucun créneau disponible pour ce jour.', style: GoogleFonts.poppins(color: Colors.red)),
+                  )
+                : DropdownButtonFormField<TimeOfDay>(
+                    decoration: InputDecoration(
+                      labelText: 'Heure du rendez-vous',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      prefixIcon: Icon(Icons.access_time, color: const Color(0xFF4CAF50)),
+                    ),
+                    value: selectedTime,
+                    items: availableTimes.map((t) => DropdownMenuItem(
+                      value: t,
+                      child: Text(t.format(context)),
+                    )).toList(),
+                    onChanged: selectedService != null && selectedEmployee != null && selectedDate != null ? (t) {
+                      setState(() { 
+                        selectedTime = t;
+                        // Récupérer l'ID de disponibilité correspondant
+                        if (t != null) {
+                          final timeStr = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+                          final slot = availableSlots.firstWhere(
+                            (slot) => slot['time'] == timeStr,
+                            orElse: () => <String, dynamic>{},
+                          );
+                          selectedAvailabilityId = slot['availabilityId'] as String?;
+                        }
+                      });
+                    } : null,
+                    isExpanded: true,
+                  ),
+            const SizedBox(height: 16),
+            // Notes
+            TextField(
+              decoration: InputDecoration(
+                labelText: 'Notes (optionnel)',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                prefixIcon: Icon(Icons.note, color: const Color(0xFF4CAF50)),
+              ),
+              maxLines: 3,
+              onChanged: (value) {
+                selectedNotes = value;
+              },
+            ),
+            const SizedBox(height: 24),
+            // Bouton de confirmation
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: selectedService != null && selectedEmployee != null && 
+                          selectedDate != null && selectedTime != null
+                    ? () => createAppointment(context)
+                    : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF4CAF50),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: Text('Confirmer le rendez-vous', style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1972,69 +2030,101 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
   }
 
   Future<void> fetchAvailableTimes() async {
-    setState(() { isLoadingAvailabilities = true; availableTimes = []; });
+    setState(() { 
+      isLoadingAvailabilities = true; 
+      availableTimes = []; 
+      availableSlots = [];
+      selectedAvailabilityId = null;
+    });
+    
     if (selectedEmployee == null || selectedDate == null) {
       if (!mounted) return;
       setState(() { isLoadingAvailabilities = false; });
       return;
     }
+    
     try {
-      final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate!);
-      final snapshot = await FirebaseFirestore.instance
-        .collection('availabilities')
-        .where('employeeId', isEqualTo: selectedEmployee!.id)
-        .where('date', isEqualTo: dateStr)
-        .get();
-      List<Map<String, dynamic>> slots = snapshot.docs
-        .map((doc) => doc.data())
-        .where((slot) => slot['start'] != null && slot['end'] != null)
-        .where((slot) => slot['start'] is String && slot['end'] is String)
-        .toList();
+      final availabilityService = AvailabilityService();
+      final result = await availabilityService.getAvailableSlots(
+        widget.selectedCompanyId!,
+        selectedEmployee!.id,
+        selectedDate!,
+      );
+      
+      final slots = result['slots'] as List<String>;
+      final availabilities = result['availabilities'] as List<Map<String, dynamic>>;
+      
       if (slots.isEmpty) {
         if (!mounted) return;
         setState(() {
           availableTimes = [];
+          availableSlots = [];
           isLoadingAvailabilities = false;
         });
         return;
       }
-      final startOfDay = DateTime(selectedDate!.year, selectedDate!.month, selectedDate!.day, 0, 0);
-      final endOfDay = DateTime(selectedDate!.year, selectedDate!.month, selectedDate!.day, 23, 59);
-      final appointmentsSnap = await FirebaseFirestore.instance
-        .collection('appointments')
-        .where('employeeId', isEqualTo: selectedEmployee!.id)
-        .where('dateTime', isGreaterThanOrEqualTo: startOfDay)
-        .where('dateTime', isLessThanOrEqualTo: endOfDay)
-        .get();
-      final bookedTimes = appointmentsSnap.docs.map((doc) {
-        final dt = (doc.data()['dateTime'] as Timestamp?)?.toDate();
-        return dt != null ? TimeOfDay(hour: dt.hour, minute: dt.minute) : null;
-      }).whereType<TimeOfDay>().toSet();
-      List<TimeOfDay> times = [];
-      final slotDuration = selectedService?.duree ?? 15;
-      for (final slot in slots) {
-        final start = slot['start'];
-        final end = slot['end'];
-        final startParts = (start as String).split(':');
-        final endParts = (end as String).split(':');
-        if (startParts.length < 2 || endParts.length < 2) continue;
-        final startHour = int.tryParse(startParts[0]) ?? 0;
-        final startMinute = int.tryParse(startParts[1]) ?? 0;
-        final endHour = int.tryParse(endParts[0]) ?? 0;
-        final endMinute = int.tryParse(endParts[1]) ?? 0;
-        TimeOfDay t = TimeOfDay(hour: startHour, minute: startMinute);
-        final endT = TimeOfDay(hour: endHour, minute: endMinute);
-        if (!timeOfDayBefore(t, endT)) continue;
-        while (timeOfDayBefore(t, endT)) {
-          if (!bookedTimes.contains(t)) {
-            times.add(t);
+      
+      // Convertir les créneaux en TimeOfDay et stocker les informations
+      // Utiliser un Set pour éviter les doublons
+      final Set<TimeOfDay> uniqueTimes = {};
+      final List<Map<String, dynamic>> slotsWithInfo = [];
+      
+      for (final timeSlot in slots) {
+        final timeParts = timeSlot.split(':');
+        if (timeParts.length == 2) {
+          final hour = int.tryParse(timeParts[0]);
+          final minute = int.tryParse(timeParts[1]);
+          if (hour != null && minute != null) {
+            final timeOfDay = TimeOfDay(hour: hour, minute: minute);
+            
+            // Vérifier que le créneau n'est pas déjà ajouté
+            if (!uniqueTimes.contains(timeOfDay)) {
+              uniqueTimes.add(timeOfDay);
+              
+              // Trouver l'ID de disponibilité correspondant à ce créneau
+              String? availabilityId;
+              for (final availability in availabilities) {
+                // Gérer le cas où timeSlots peut être une chaîne JSON ou une liste
+                List<String> timeSlots = [];
+                final timeSlotsData = availability['timeSlots'];
+                
+                if (timeSlotsData is List) {
+                  timeSlots = timeSlotsData.map((slot) => slot.toString()).toList();
+                } else if (timeSlotsData is String) {
+                  try {
+                    // Essayer de parser la chaîne JSON
+                    final List<dynamic> parsed = jsonDecode(timeSlotsData);
+                    timeSlots = parsed.map((slot) => slot.toString()).toList();
+                  } catch (e) {
+                    print(' Erreur lors du parsing JSON de timeSlots: $e');
+                    // Si le parsing échoue, essayer de traiter comme une chaîne simple
+                    timeSlots = [timeSlotsData];
+                  }
+                }
+                
+                if (timeSlots.contains(timeSlot)) {
+                  availabilityId = availability['id'] as String;
+                  break;
+                }
+              }
+            
+            // Créer un map avec les informations du créneau
+            slotsWithInfo.add({
+              'time': timeSlot,
+                'availabilityId': availabilityId ?? '',
+            });
+            }
           }
-          t = addMinutesToTimeOfDay(t, slotDuration);
         }
       }
+      
+      // Convertir le Set en List et trier
+      final times = uniqueTimes.toList()..sort((a, b) => a.hour.compareTo(b.hour));
+      
       if (!mounted) return;
       setState(() {
         availableTimes = times;
+        availableSlots = slotsWithInfo;
         isLoadingAvailabilities = false;
       });
     } catch (e) {
@@ -2055,12 +2145,20 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         );
         return;
       }
+      if (widget.selectedCompanyId == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Aucune PME sélectionnée.'), backgroundColor: Colors.red),
+        );
+        return;
+      }
+      
       if (selectedService == null || selectedEmployee == null || selectedDate == null || selectedTime == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Veuillez remplir tous les champs.'), backgroundColor: Colors.red),
         );
         return;
       }
+      
       final appointmentDateTime = DateTime(
         selectedDate!.year,
         selectedDate!.month,
@@ -2068,23 +2166,37 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         selectedTime!.hour,
         selectedTime!.minute,
       );
+      
+      // Générer un ID unique pour le rendez-vous
+      final generatedId = FirebaseFirestore.instance.collection('appointments').doc().id;
+      
       final appointment = AppointmentModel(
-        id: '',
+        id: generatedId,
         userId: user.uid,
         serviceId: selectedService!.id,
         employeeId: selectedEmployee!.id,
+        companyId: widget.selectedCompanyId!,
+        availabilityId: selectedAvailabilityId ?? '',
         dateTime: appointmentDateTime,
-        statut: 'pending',
+        statut: 'En attente',
         notes: selectedNotes,
       );
+      
+      // Utiliser FirebaseInitializer qui crée le rendez-vous ET les notifications
       final firebaseInitializer = FirebaseInitializer();
-      await firebaseInitializer.createAppointment(appointment);
+      final appointmentId = await firebaseInitializer.createAppointment(appointment);
+      
+      if (appointmentId != null) {
+        print(' Rendez-vous créé avec ID: $appointmentId');
+      }
+      
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Rendez-vous créé avec succès !'),
           backgroundColor: const Color(0xFF4CAF50),
         ),
       );
+      
       setState(() {
         selectedService = null;
         selectedEmployee = null;
@@ -2093,11 +2205,15 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         selectedNotes = null;
         availableTimes = [];
       });
+      
+      // Recharger les rendez-vous pour afficher le nouveau
+      // Note: Les rendez-vous seront rechargés lors du retour à l'écran principal
+      
     } catch (e) {
       print('Erreur lors de la création du rendez-vous: $e');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.toString()),
+          content: Text('Erreur lors de la création: ${e.toString()}'),
           backgroundColor: Colors.red,
         ),
       );
@@ -2117,10 +2233,12 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
 class _ModernProfilePage extends StatelessWidget {
   final String clientName;
   final String clientEmail;
+  final AuthService authService;
 
   const _ModernProfilePage({
     required this.clientName,
     required this.clientEmail,
+    required this.authService,
   });
 
   void _showEditProfileDialog(BuildContext context) {
@@ -2333,9 +2451,42 @@ class _ModernProfilePage extends StatelessWidget {
                           child: const Icon(Icons.logout_rounded, color: Colors.red),
                         ),
                         title: Text('Se déconnecter', style: TextStyle(color: Colors.red)),
-                        onTap: () {
-                          FirebaseAuth.instance.signOut();
-                          Navigator.pushReplacementNamed(context, '/login');
+                        onTap: () async {
+                          try {
+                            // Afficher le dialog de chargement
+                            showDialog(
+                              context: context,
+                              barrierDismissible: false,
+                              builder: (context) => const Center(child: CircularProgressIndicator()),
+                            );
+                            
+                            // Déconnexion
+                            await authService.signOut();
+                            
+                            if (Navigator.of(context).mounted) {
+                              // Fermer le dialog
+                              Navigator.of(context).pop();
+                              
+                              // Nettoyer la navigation et rediriger
+                              Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                            }
+                          } catch (e) {
+                            if (Navigator.of(context).mounted) {
+                              // Fermer le dialog en cas d'erreur
+                              Navigator.of(context).pop();
+                              
+                              // Afficher l'erreur et rediriger quand même
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Erreur lors de la déconnexion: $e'),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                              
+                              // Rediriger vers login
+                              Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                            }
+                          }
                         },
                       ),
                     ],
@@ -2495,12 +2646,12 @@ class _ModernServicesPageState extends State<_ModernServicesPage>
       vsync: this,
     );
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOut), // Plus rapide
     );
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.3),
+      begin: const Offset(0, 0.2), // Réduit le déplacement
       end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOutCubic));
+    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut)); // Plus rapide
     _animationController.forward();
   }
 

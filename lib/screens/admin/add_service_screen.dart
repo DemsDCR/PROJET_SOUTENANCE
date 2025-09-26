@@ -5,7 +5,9 @@ import '../../services/firestore_service.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AddServiceScreen extends StatefulWidget {
-  const AddServiceScreen({super.key});
+  final String companyId;
+  
+  const AddServiceScreen({super.key, required this.companyId});
 
   @override
   State<AddServiceScreen> createState() => _AddServiceScreenState();
@@ -68,6 +70,7 @@ class _AddServiceScreenState extends State<AddServiceScreen> with TickerProvider
         description: description,
         duree: duree,
         prix: prix,
+        companyId: widget.companyId,
       );
 
       await _firestoreService.createService(service);

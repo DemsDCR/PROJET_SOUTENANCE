@@ -9,6 +9,9 @@ import 'package:intl/intl.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_core/firebase_core.dart';
 import '../../services/firebase_initializer.dart';
+import '../../services/auth_service.dart';
+import '../../services/multi_pme_data_service.dart';
+import '../../services/notification_service.dart';
 import '../../models/notification_model.dart';
 import '../client/notifications_page.dart';
 import 'employee_notifications_screen.dart';
@@ -24,15 +27,25 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
   // Couleurs modernes identiques au dashboard client
   final Color primaryColor = const Color(0xFF2196F3); // Bleu principal du thème
   final Color accentColor = const Color(0xFF1976D2); // Bleu foncé accent
-  final Color backgroundColor = const Color(0xFFF7FAFC); // Gris très clair
+  final Color backgroundColor = const Color(0xFFF7FAFC); // Gris très clair (même que client)
   final Color successColor = const Color(0xFF4CAF50);
   final Color warningColor = const Color(0xFFFF9800);
   final Color infoColor = const Color(0xFF2196F3);
+  
+  // Couleurs spécifiques du dashboard client pour la cohérence
+  static const Color clientPrimaryColor = Color(0xFF667EEA);
+  static const Color clientSecondaryColor = Color(0xFF764BA2);
+  static const Color clientAccentColor = Color(0xFFF093FB);
+  
+  final AuthService _authService = AuthService();
+  final MultiPmeDataService _dataService = MultiPmeDataService();
+  final NotificationService _notificationService = NotificationService();
   
   String employeeName = 'Employé';
   String employeeEmail = '';
   String employeeId = '';
   String employeeSpecialite = '';
+  String companyId = ''; // Ajout du companyId
   
   List<AppointmentModel> todayAppointments = [];
   List<AppointmentModel> upcomingAppointments = [];
@@ -64,29 +77,38 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
   void initState() {
     super.initState();
     
+    // Optimisation des animations avec des durées réduites
     _animationController = AnimationController(
-      duration: const Duration(milliseconds: 800),
+      duration: const Duration(milliseconds: 400), // Réduit de 800ms à 400ms
       vsync: this,
     );
     _staggeredController = AnimationController(
-      duration: const Duration(milliseconds: 1200),
+      duration: const Duration(milliseconds: 600), // Réduit de 1200ms à 600ms
       vsync: this,
     );
     
+    // Utilisation de courbes plus performantes
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOut), // Plus rapide que easeInOut
     );
     
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.3),
+      begin: const Offset(0, 0.2), // Réduit le déplacement
       end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOutCubic));
+    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut));
     
-    _scaleAnimation = Tween<double>(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.elasticOut),
+    _scaleAnimation = Tween<double>(begin: 0.9, end: 1.0).animate( // Réduit l'échelle
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
     );
+    
+    // Initialiser les données et écouter les notifications
+    _initializeData();
+    
+    // Démarrer les animations immédiatement
+    _animationController.forward();
+    _staggeredController.forward();
 
-    _loadEmployeeInfo();
+    _registerFcmToken();
 
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       if (message.notification != null) {
@@ -135,53 +157,84 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
     });
 
     _requestNotificationPermission();
-    _listenNotifications();
   }
 
   void _listenNotifications() {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    FirebaseFirestore.instance
-      .collection('notifications')
-      .where('userId', isEqualTo: user.uid)
-      .where('read', isEqualTo: false)
-      .snapshots()
-      .listen((snapshot) {
-        final newCount = snapshot.docs.length;
+    final user = _authService.currentUser;
+    if (user == null || companyId.isEmpty) return;
+    
+    print('🔔 Écoute des notifications pour l\'employé: ${user.uid} dans company: $companyId');
+    
+    // Utiliser le service de notifications unifié
+    _notificationService.listenToNotifications(
+      userId: user.uid,
+      companyId: companyId,
+    ).listen(
+      (notifications) {
+        final newCount = notifications.where((n) => !n.read).length;
+        print('📊 Notifications non lues: $newCount');
+        
         if (newCount > unreadNotifications) {
           // Nouvelle notification reçue
           setState(() {
             unreadNotifications = newCount;
             isNotificationAnimating = true;
           });
-          // Arrêter l'animation après 2 secondes
-          Future.delayed(Duration(seconds: 2), () {
-            if (mounted) {
-              setState(() {
-                isNotificationAnimating = false;
-              });
-            }
-          });
+          print('🆕 Nouvelle notification reçue! Total: $newCount');
+          
+          // Arrêter l'animation immédiatement pour de meilleures performances
+          if (mounted) {
+            setState(() {
+              isNotificationAnimating = false;
+            });
+          }
         } else {
           setState(() {
             unreadNotifications = newCount;
           });
         }
-        
-        // Supprimer automatiquement les notifications lues après 5 secondes
-        for (var doc in snapshot.docs) {
-          if (doc['read'] == true) {
-            Future.delayed(Duration(seconds: 5), () async {
-              try {
-                await doc.reference.delete();
-                
-            } catch (e) {
-              // Gestion silencieuse de l'erreur
-              }
-            });
-          }
-        }
+      },
+      onError: (error) {
+        print(' Erreur lors de l\'écoute des notifications: $error');
+        // Fallback vers l'ancienne méthode si le service échoue
+        _listenNotificationsFallback();
+      },
+    );
+  }
+  
+  // Méthode de fallback si le service de notifications échoue
+  void _listenNotificationsFallback() {
+    final user = _authService.currentUser;
+    if (user == null || companyId.isEmpty) return;
+    
+    FirebaseFirestore.instance
+      .collection('companies')
+      .doc(companyId)
+      .collection('notifications')
+      .where('userId', isEqualTo: user.uid)
+      .where('read', isEqualTo: false)
+      .snapshots()
+      .listen((snapshot) {
+        final newCount = snapshot.docs.length;
+        setState(() {
+          unreadNotifications = newCount;
+        });
       });
+  }
+  
+  // Initialiser les données de base
+  Future<void> _initializeData() async {
+    try {
+      // Charger les informations de base de l'employé
+      await _loadEmployeeInfo();
+      
+      // Écouter les notifications
+      _listenNotifications();
+      
+      print(' Données initialisées pour l\'employé');
+    } catch (e) {
+      print(' Erreur lors de l\'initialisation des données: $e');
+    }
   }
 
   @override
@@ -195,134 +248,324 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
     await FirebaseMessaging.instance.requestPermission();
   }
 
-  Future<void> _loadEmployeeInfo() async {
+  Future<void> _registerFcmToken() async {
+    final user = _authService.currentUser;
+    if (user == null) return;
+    
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        final snapshot = await FirebaseFirestore.instance
-            .collection('users')
-            .where('email', isEqualTo: user.email)
-            .where('role', isEqualTo: 'employee')
-            .limit(1)
-            .get();
-        
-        if (snapshot.docs.isNotEmpty) {
-          final employeeData = snapshot.docs.first.data();
-          setState(() {
-            employeeName = employeeData['nom'] ?? 'Employé';
-            employeeEmail = employeeData['email'] ?? user.email ?? '';
-            employeeId = snapshot.docs.first.id;
-            employeeSpecialite = employeeData['specialite'] ?? '';
-          });
-          
-          await _loadAppointments();
-          await _loadServices();
-        }
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token != null) {
+        // Mettre à jour le token FCM dans la collection users principale
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).update({
+          'fcmToken': token,
+        });
+        print(' Token FCM enregistré pour l\'employé: ${user.uid}');
       }
     } catch (e) {
-      print(' Erreur lors du chargement des infos employé: $e');
+      print(' Erreur lors de l\'enregistrement du token FCM: $e');
     }
   }
 
-  Future<void> _loadAppointments() async {
+  Future<void> _loadEmployeeInfo() async {
     try {
-      if (employeeId.isEmpty) {
+      print(' Début du chargement des infos employé...');
+      
+      // Mettre à jour l'état de chargement
+      if (mounted) {
+        setState(() {
+          isLoading = true;
+        });
+      }
+      
+      final user = _authService.currentUser;
+      if (user == null) {
+        print(' Aucun utilisateur connecté');
+        if (mounted) {
+          setState(() {
+            isLoading = false;
+          });
+        }
+        return;
+      }
+
+      print(' Recherche des informations employé...');
+      
+      // 1. Récupérer le profil global depuis la collection users
+      final globalUserDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      
+      if (!globalUserDoc.exists) {
+        throw Exception('Profil utilisateur non trouvé dans la collection globale');
+      }
+      
+      final globalUserData = globalUserDoc.data()!;
+      final role = globalUserData['role'] as String;
+      final globalCompanyId = globalUserData['companyId'] as String?;
+      
+      print('📋 Profil global: role=$role, companyId=$globalCompanyId');
+      
+      if (role != 'employee' && role != 'admin') {
+        throw Exception('Utilisateur non autorisé: rôle $role');
+      }
+      
+      // 2. Rechercher l'employé dans les entreprises
+      String? foundCompanyId;
+      Map<String, dynamic>? foundEmployeeData;
+      
+      if (globalCompanyId != null && globalCompanyId.isNotEmpty) {
+        // L'utilisateur a déjà un companyId, vérifier s'il existe
+        print(' Vérification de l\'entreprise existante: $globalCompanyId');
+        
+            final employeeDoc = await FirebaseFirestore.instance
+                .collection('companies')
+            .doc(globalCompanyId)
+                .collection('users')
+                .doc(user.uid)
+                .get();
+            
+            if (employeeDoc.exists) {
+          foundCompanyId = globalCompanyId;
+          foundEmployeeData = employeeDoc.data()!;
+          print(' Employé trouvé dans l\'entreprise existante: $globalCompanyId');
+              } else {
+          print(' Employé non trouvé dans l\'entreprise $globalCompanyId, recherche dans toutes les entreprises...');
+        }
+      }
+      
+      // 3. Si pas trouvé, rechercher dans toutes les entreprises
+      if (foundCompanyId == null) {
+        print(' Recherche dans toutes les entreprises...');
+        
+          final companiesSnapshot = await FirebaseFirestore.instance
+              .collection('companies')
+            .limit(50)
+              .get();
+
+        for (var companyDoc in companiesSnapshot.docs) {
+            try {
+              final employeeDoc = await FirebaseFirestore.instance
+                  .collection('companies')
+                  .doc(companyDoc.id)
+                  .collection('users')
+                  .doc(user.uid)
+                  .get();
+              
+              if (employeeDoc.exists) {
+              foundCompanyId = companyDoc.id;
+              foundEmployeeData = employeeDoc.data()!;
+              print(' Employé trouvé dans l\'entreprise: ${companyDoc.data()['name'] ?? 'Inconnue'} ($foundCompanyId)');
+              break;
+            }
+            } catch (e) {
+              print(' Erreur lors de la vérification de ${companyDoc.id}: $e');
+            continue;
+          }
+        }
+      }
+
+      // 4. Traitement du résultat
+      if (foundCompanyId != null && foundEmployeeData != null) {
+        print('🎯 Traitement des informations employé trouvées...');
+        
+        // Mettre à jour le companyId dans la collection globale si nécessaire
+        if (globalCompanyId != foundCompanyId) {
+          print(' Mise à jour du companyId global: $globalCompanyId → $foundCompanyId');
+              await FirebaseFirestore.instance
+                  .collection('users')
+                  .doc(user.uid)
+                  .update({
+                'companyId': foundCompanyId,
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+        }
+        
+        // Mettre à jour l'état local
+          setState(() {
+            employeeName = foundEmployeeData!['nom'] ?? 'Employé';
+            employeeEmail = foundEmployeeData!['email'] ?? user.email ?? '';
+            employeeId = user.uid;
+            employeeSpecialite = foundEmployeeData!['specialite'] ?? '';
+            companyId = foundCompanyId!;
+          });
+        
+        print('📊 Infos employé chargées: $employeeName, $employeeSpecialite, $companyId');
+        
+        // Charger les données associées
+        await _loadAppointments();
+        await _loadServices();
+        
+        // Fin du chargement réussi
+        if (mounted) {
+          setState(() {
+            isLoading = false;
+          });
+        }
         return;
       }
       
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        final snapshot = await FirebaseFirestore.instance
-            .collection('appointments')
-            .where('employeeId', isEqualTo: employeeId)
-            .get();
-        
-        final allAppointments = snapshot.docs
-            .map((doc) => AppointmentModel.fromMap(doc.data(), doc.id))
-            .toList();
-        
-        final now = DateTime.now();
-        final today = DateTime(now.year, now.month, now.day);
-        
+      // 5. Gestion de l'erreur - Employé non trouvé
+      print(' Employé non trouvé dans aucune entreprise');
+      if (mounted) {
         setState(() {
-          todayAppointments = allAppointments
-              .where((appointment) {
-                if (appointment.dateTime == null) return false;
-                final appointmentDate = DateTime(
-                  appointment.dateTime!.year,
-                  appointment.dateTime!.month,
-                  appointment.dateTime!.day,
-                );
-                return appointmentDate.isAtSameMomentAs(today);
-              })
-              .toList();
-          
-          upcomingAppointments = allAppointments
-              .where((appointment) {
-                if (appointment.dateTime == null) return false;
-                return appointment.dateTime!.isAfter(now);
-              })
-              .toList();
+          isLoading = false;
         });
         
-      }
-    } catch (e) {
-      if (mounted) {
-        final errorMsg = e.toString();
-        if (errorMsg.contains('The query requires an index')) {
-          final uriMatch = RegExp(r'(https://console\.firebase\.google\.com/[^\s]+)').firstMatch(errorMsg);
-          final indexLink = uriMatch != null ? uriMatch.group(0) : null;
-          showDialog(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text('Index Firestore manquant'),
+        // Afficher un message d'erreur avec options
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (BuildContext context) {
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(Icons.error_outline, color: Colors.red),
+                  SizedBox(width: 8),
+                  Text('Problème de connexion'),
+                ],
+              ),
               content: Text(
-                'Un index Firestore est nécessaire pour afficher les rendez-vous.\n'
-                + (indexLink != null ? 'Clique ici pour le créer :\n$indexLink' : 'Va dans la console Firestore > Indexes.') + '\n'
-                + 'Une fois l\'index créé et actif, clique sur "Réessayer".'
+                'Votre compte employé n\'est associé à aucune entreprise. '
+                'Veuillez contacter votre administrateur ou essayer de vous reconnecter.',
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text('Annuler'),
-                ),
-                ElevatedButton(
                   onPressed: () {
-                    Navigator.pop(context);
-                    _loadAppointments();
+                    Navigator.of(context).pop();
+                    _loadEmployeeInfo(); // Réessayer
                   },
                   child: Text('Réessayer'),
                 ),
+                ElevatedButton(
+                  onPressed: () async {
+                    Navigator.of(context).pop();
+                    await _authService.signOut();
+                    Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.red,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: Text('Déconnexion'),
+                ),
               ],
-            ),
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Erreur lors du chargement des rendez-vous: $e'), backgroundColor: Colors.red),
-          );
-        }
+            );
+          },
+        );
       }
-    } finally {
-      setState(() {
-        isLoading = false;
-      });
-      // Relancer l'animation après le chargement
-      _animationController.reset();
-      _animationController.forward();
-      _staggeredController.forward();
+      
+    } catch (e) {
+      print(' Erreur lors du chargement des infos employé: $e');
+      if (mounted) {
+        setState(() {
+          isLoading = false;
+        });
+        
+        // Afficher un message d'erreur avec option de réessayer
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erreur lors du chargement: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 8),
+            action: SnackBarAction(
+              label: 'Réessayer',
+              textColor: Colors.white,
+              onPressed: () => _loadEmployeeInfo(),
+            ),
+          ),
+        );
+      }
     }
   }
 
-  Future<void> _loadServices() async {
+
+
+  Future<void> _loadAppointments() async {
     try {
-      final snapshot = await FirebaseFirestore.instance.collection('services').get();
+      if (employeeId.isEmpty || companyId.isEmpty) {
+        print(' employeeId ou companyId manquant, impossible de charger les rendez-vous');
+        return;
+      }
+      
+      print(' Chargement des rendez-vous pour l\'employé $employeeId dans l\'entreprise $companyId');
+      
+      // Utiliser le service multi-PME pour récupérer les rendez-vous
+      final allAppointments = await _dataService.getEmployeeAppointments(employeeId, companyId);
+      
+      if (allAppointments.isEmpty) {
+        print(' Aucun rendez-vous trouvé');
+        setState(() {
+          todayAppointments = [];
+          upcomingAppointments = [];
+        });
+        return;
+      }
+      
+      print(' ${allAppointments.length} rendez-vous récupérés');
+      
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      
       setState(() {
-        myServices = snapshot.docs.map((doc) => ServiceModel.fromMap(doc.data(), doc.id)).toList();
+        todayAppointments = allAppointments
+            .where((appointment) {
+              if (appointment.dateTime == null) return false;
+              final appointmentDate = DateTime(
+                appointment.dateTime!.year,
+                appointment.dateTime!.month,
+                appointment.dateTime!.day,
+              );
+              return appointmentDate.isAtSameMomentAs(today);
+            })
+            .toList();
+        
+        upcomingAppointments = allAppointments
+            .where((appointment) {
+              if (appointment.dateTime == null) return false;
+              return appointment.dateTime!.isAfter(now);
+            })
+            .toList();
       });
+      
     } catch (e) {
-      print('Erreur lors du chargement des services: $e');
+      print(' Erreur lors du chargement des rendez-vous: $e');
+      setState(() {
+        todayAppointments = [];
+        upcomingAppointments = [];
+      });
     }
   }
+
+
+
+  Future<void> _loadServices() async {
+    try {
+      if (companyId.isEmpty) {
+        print(' companyId manquant, impossible de charger les services');
+        return;
+      }
+      
+      print(' Chargement des services pour l\'entreprise: $companyId');
+      
+      // Utiliser le service multi-PME pour récupérer les services
+      final services = await _dataService.getCompanyServices(companyId);
+      
+      print(' ${services.length} services récupérés');
+      
+      setState(() {
+        myServices = services;
+      });
+      
+    } catch (e) {
+      print(' Erreur lors du chargement des services: $e');
+      setState(() {
+        myServices = [];
+      });
+    }
+  }
+
+
 
   Future<void> _refreshAppointments() async {
     await _loadAppointments();
@@ -355,15 +598,6 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
           ),
           backgroundColor: primaryColor,
           elevation: 0,
-          flexibleSpace: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [primaryColor, accentColor, primaryColor.withOpacity(0.8)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-          ),
           actions: [
             Container(
               margin: const EdgeInsets.only(right: 8),
@@ -401,11 +635,16 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
                         color: isNotificationAnimating ? Colors.yellow : Colors.white,
                       ),
                     ),
-                    onPressed: () {
-                      Navigator.push(
+                    onPressed: () async {
+                      final result = await Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (context) => EmployeeNotificationsScreen()),
+                        MaterialPageRoute(builder: (context) => EmployeeNotificationsScreen(companyId: companyId)),
                       );
+                      
+                      // Recharger les notifications quand on revient
+                      if (result == true) {
+                        _listenNotifications();
+                      }
                     },
                     tooltip: 'Notifications',
                   ),
@@ -437,15 +676,40 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
               child: IconButton(
                 icon: const Icon(Icons.logout, color: Colors.white),
                 onPressed: () async {
+                  try {
+                    // Afficher le dialog de chargement
                   showDialog(
                     context: context,
                     barrierDismissible: false,
                     builder: (context) => const Center(child: CircularProgressIndicator()),
                   );
-                  await FirebaseAuth.instance.signOut();
+                    
+                    // Déconnexion
+                    await _authService.signOut();
+                    
                   if (mounted) {
-                    Navigator.of(context).pop(); // Ferme le dialog
-                    Navigator.pushReplacementNamed(context, '/login');
+                      // Fermer le dialog
+                      Navigator.of(context).pop();
+                      
+                      // Nettoyer la navigation et rediriger
+                      Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      // Fermer le dialog en cas d'erreur
+                      Navigator.of(context).pop();
+                      
+                      // Afficher l'erreur et rediriger quand même
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Erreur lors de la déconnexion: $e'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                      
+                      // Rediriger vers login
+                      Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                    }
                   }
                 },
                 tooltip: 'Déconnexion',
@@ -582,15 +846,40 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
                           selected: selectedIndex == index,
                           onTap: () async {
                             if (index == navItems.length - 1) { // Déconnexion
+                              try {
+                                // Afficher le dialog de chargement
                               showDialog(
                                 context: context,
                                 barrierDismissible: false,
                                 builder: (context) => const Center(child: CircularProgressIndicator()),
                               );
-                              await FirebaseAuth.instance.signOut();
+                                
+                                // Déconnexion
+                                await _authService.signOut();
+                                
                               if (mounted) {
-                                Navigator.of(context).pop(); // Ferme le dialog
-                                Navigator.pushReplacementNamed(context, '/login');
+                                  // Fermer le dialog
+                                  Navigator.of(context).pop();
+                                  
+                                  // Nettoyer la navigation et rediriger
+                                  Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                }
+                              } catch (e) {
+                                if (mounted) {
+                                  // Fermer le dialog en cas d'erreur
+                                  Navigator.of(context).pop();
+                                  
+                                  // Afficher l'erreur et rediriger quand même
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Erreur lors de la déconnexion: $e'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                  
+                                  // Rediriger vers login
+                                  Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                }
                               }
                             } else {
                               setState(() => selectedIndex = index);
@@ -641,8 +930,8 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
                   employeeEmail: employeeEmail,
                   employeeSpecialite: employeeSpecialite,
                 ),
-                _AvailabilityPage(employeeId: employeeId, mainColor: primaryColor),
-                _ModernCalendarPage(employeeId: employeeId, primaryColor: primaryColor),
+                _AvailabilityPage(employeeId: employeeId, companyId: companyId, mainColor: primaryColor),
+                _ModernCalendarPage(employeeId: employeeId, companyId: companyId, primaryColor: primaryColor),
                 Container(), // Déconnexion (vide)
               ],
             ),
@@ -743,6 +1032,11 @@ class _ModernEmployeeDashboardHome extends StatefulWidget {
 }
 
 class _ModernEmployeeDashboardHomeState extends State<_ModernEmployeeDashboardHome> with TickerProviderStateMixin {
+  // Couleurs spécifiques du dashboard client pour la cohérence
+  static const Color clientPrimaryColor = Color(0xFF667EEA);
+  static const Color clientSecondaryColor = Color(0xFF764BA2);
+  static const Color clientAccentColor = Color(0xFFF093FB);
+  
   late AnimationController _pulseController;
   late AnimationController _hoverController;
   late Animation<double> _pulseAnimation;
@@ -790,15 +1084,55 @@ class _ModernEmployeeDashboardHomeState extends State<_ModernEmployeeDashboardHo
 
   @override
   Widget build(BuildContext context) {
+    // Afficher l'indicateur de chargement si nécessaire
+    if (widget.isLoading) {
+      return Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              const Color(0xFF667EEA).withOpacity(0.12),
+              const Color(0xFFF093FB).withOpacity(0.10),
+              Colors.white
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  Theme.of(context).colorScheme.primary,
+                ),
+                strokeWidth: 3,
+              ),
+              const SizedBox(height: 24),
+              Text(
+                'Chargement des informations...',
+                style: GoogleFonts.poppins(
+                  fontSize: 16,
+                  color: Colors.grey[600],
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Stack(
       children: [
-        // Fond dégradé sur toute la page
+        // Fond dégradé sur toute la page - même style que le dashboard client
         Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               colors: [
-                const Color(0xFF667EEA).withOpacity(0.12),
-                const Color(0xFFF093FB).withOpacity(0.10),
+                clientPrimaryColor.withOpacity(0.12),
+                clientSecondaryColor.withOpacity(0.10),
+                clientAccentColor.withOpacity(0.08),
                 Colors.white
               ],
               begin: Alignment.topLeft,
@@ -852,18 +1186,10 @@ class _ModernEmployeeDashboardHomeState extends State<_ModernEmployeeDashboardHo
                     ),
                     child: Row(
                       children: [
-                        AnimatedBuilder(
-                          animation: _pulseAnimation,
-                          builder: (context, child) {
-                            return Transform.scale(
-                              scale: _pulseAnimation.value,
-                              child: CircleAvatar(
+                        CircleAvatar(
                                 radius: 32,
                                 backgroundColor: Colors.white,
-                                child: Icon(Icons.work, color: Colors.white, size: 32),
-                              ),
-                            );
-                          },
+                          child: Icon(Icons.work, color: Theme.of(context).colorScheme.primary, size: 32),
                         ),
                         const SizedBox(width: 18),
                         Expanded(
@@ -1463,10 +1789,16 @@ class _ModernActionCardState extends State<_ModernActionCard> with SingleTickerP
 class _ModernAppointmentCard extends StatelessWidget {
   final AppointmentModel appointment;
   final VoidCallback onTap;
+  final bool showActions;
+  final Function(String)? onStatusUpdate;
+  final VoidCallback? onDelete;
 
   const _ModernAppointmentCard({
     required this.appointment,
     required this.onTap,
+    this.showActions = false,
+    this.onStatusUpdate,
+    this.onDelete,
   });
 
   @override
@@ -1567,26 +1899,63 @@ class _ModernAppointmentCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                IconButton(
-                  icon: Icon(Icons.edit, color: Theme.of(context).colorScheme.primary),
-                  tooltip: 'Modifier',
-                  onPressed: () {
-                    _showEditAppointmentDialog(context, appointment, onTap);
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete, color: Colors.red),
-                  tooltip: 'Annuler',
-                  onPressed: () {
-                    _showCancelAppointmentDialog(context, appointment, onTap);
-                  },
-                ),
-              ],
-            ),
+            if (showActions) ...[
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  // Sélecteur de statut
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey.shade300),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: appointment.statut,
+                        items: ['En attente', 'Confirmé', 'Annulé', 'Terminé'].map((status) => DropdownMenuItem(
+                          value: status,
+                          child: Text(
+                            status,
+                            style: GoogleFonts.poppins(fontSize: 12),
+                          ),
+                        )).toList(),
+                        onChanged: onStatusUpdate != null ? (newStatus) {
+                          if (newStatus != null) {
+                            onStatusUpdate!(newStatus);
+                          }
+                        } : null,
+                        underline: Container(),
+                        icon: Icon(Icons.arrow_drop_down, size: 16),
+                      ),
+                    ),
+                  ),
+                  
+                  // Actions
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: Icon(Icons.edit, color: Theme.of(context).colorScheme.primary, size: 20),
+                        tooltip: 'Modifier',
+                        onPressed: () {
+                          _showEditAppointmentDialog(context, appointment, onTap);
+                        },
+                      ),
+                      if (onDelete != null)
+                        IconButton(
+                          icon: const Icon(Icons.delete, color: Colors.red, size: 20),
+                          tooltip: 'Supprimer',
+                          onPressed: () {
+                            _showDeleteAppointmentDialog(context, appointment, onDelete!);
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -1967,8 +2336,9 @@ class _ServicesPage extends StatelessWidget {
 
 class _AvailabilityPage extends StatefulWidget {
   final String employeeId;
+  final String companyId;
   final Color mainColor;
-  const _AvailabilityPage({required this.employeeId, required this.mainColor});
+  const _AvailabilityPage({required this.employeeId, required this.companyId, required this.mainColor});
 
   @override
   State<_AvailabilityPage> createState() => _AvailabilityPageState();
@@ -2022,17 +2392,49 @@ class _AvailabilityPageState extends State<_AvailabilityPage> with TickerProvide
     super.dispose();
   }
 
+  /// Convertit une chaîne de temps (HH:MM) en minutes depuis minuit
+  int _parseTimeToMinutes(String time) {
+    try {
+      final parts = time.split(':');
+      if (parts.length == 2) {
+        final hour = int.parse(parts[0]);
+        final minute = int.parse(parts[1]);
+        return hour * 60 + minute;
+      }
+    } catch (e) {
+      print('Erreur lors du parsing du temps: $e');
+    }
+    return 0;
+  }
+
   Future<void> _loadAvailabilities() async {
     setState(() { isLoading = true; });
     try {
+      // Utiliser la nouvelle structure companies
       final snapshot = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(widget.companyId) // Assurez-vous que companyId est disponible
+          .collection('users')
+          .doc(widget.employeeId)
           .collection('availabilities')
-          .where('employeeId', isEqualTo: widget.employeeId)
-          .orderBy('day')
-          .orderBy('startHour')
+          .orderBy('dayOfWeek')
+          .orderBy('startTime')
           .get();
       setState(() {
-        availabilities = snapshot.docs.map((doc) => {...doc.data(), 'id': doc.id}).toList();
+        // Adapter le format des données à la nouvelle structure
+        availabilities = snapshot.docs.map((doc) {
+          final data = doc.data();
+          return {
+            'id': doc.id,
+            'day': data['dayOfWeek'] ?? data['day'] ?? '', // Compatibilité avec l'ancien format
+            'start': data['startTime'] ?? data['start'] ?? '',
+            'end': data['endTime'] ?? data['end'] ?? '',
+            'startHour': _parseTimeToMinutes(data['startTime'] ?? data['start'] ?? ''),
+            'endHour': _parseTimeToMinutes(data['endTime'] ?? data['end'] ?? ''),
+            'date': data['date'],
+            'recurring': data['recurring'] ?? false,
+          };
+        }).toList();
         isLoading = false;
       });
     } catch (e) {
@@ -2385,15 +2787,23 @@ class _AvailabilityPageState extends State<_AvailabilityPage> with TickerProvide
                                 setState(() { isAddingAvailability = true; });
                                 try {
                           
-                                  await FirebaseFirestore.instance.collection('availabilities').add({
+                                  // Utiliser la nouvelle structure companies
+                                  await FirebaseFirestore.instance
+                                      .collection('companies')
+                                      .doc(widget.companyId)
+                                      .collection('users')
+                                      .doc(widget.employeeId)
+                                      .collection('availabilities')
+                                      .add({
                                     'employeeId': widget.employeeId,
-                                    'day': selectedDay,
+                                    'companyId': widget.companyId,
+                                    'dayOfWeek': selectedDay.toLowerCase(), // Format standardisé
                                     'date': selectedDate != null ? DateFormat('yyyy-MM-dd').format(selectedDate!) : null,
-                                    'start': formatTime(startTime!),
-                                    'end': formatTime(endTime!),
-                                    'startHour': startMinutes,
-                                    'endHour': endMinutes,
-                                    'recurring': false,
+                                    'startTime': formatTime(startTime!),
+                                    'endTime': formatTime(endTime!),
+                                    'isAvailable': true,
+                                    'createdAt': FieldValue.serverTimestamp(),
+                                    'updatedAt': FieldValue.serverTimestamp(),
                                   });
                                   setState(() {
                                     startTime = null;
@@ -2477,7 +2887,15 @@ class _AvailabilityPageState extends State<_AvailabilityPage> with TickerProvide
                                   ),
                                 );
                                 if (confirm == true) {
-                                  await FirebaseFirestore.instance.collection('availabilities').doc(a['id']).delete();
+                                  // Utiliser la nouvelle structure companies
+                                  await FirebaseFirestore.instance
+                                      .collection('companies')
+                                      .doc(widget.companyId)
+                                      .collection('users')
+                                      .doc(widget.employeeId)
+                                      .collection('availabilities')
+                                      .doc(a['id'])
+                                      .delete();
                                   await _loadAvailabilities();
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(content: Text('Créneau supprimé'), backgroundColor: Colors.red),
@@ -2855,10 +3273,23 @@ class _ModernAppointmentsPage extends StatefulWidget {
 class _ModernAppointmentsPageState extends State<_ModernAppointmentsPage> with TickerProviderStateMixin {
   late AnimationController _fadeController;
   late AnimationController _slideController;
+  late AnimationController _pulseController;
+  
+  // Variables pour la gestion des rendez-vous
+  List<AppointmentModel> allAppointments = [];
+  List<AppointmentModel> filteredAppointments = [];
+  String selectedStatus = 'Tous';
+  String selectedDateFilter = 'Tous';
+  DateTime? selectedDate;
+  bool isLoading = false;
+  
+  final List<String> statusOptions = ['Tous', 'En attente', 'Confirmé', 'Annulé', 'Terminé'];
+  final List<String> dateFilterOptions = ['Tous', 'Aujourd\'hui', 'Cette semaine', 'Ce mois', 'Date spécifique'];
 
   @override
   void initState() {
     super.initState();
+    
     _fadeController = AnimationController(
       duration: const Duration(milliseconds: 800),
       vsync: this,
@@ -2867,15 +3298,153 @@ class _ModernAppointmentsPageState extends State<_ModernAppointmentsPage> with T
       duration: const Duration(milliseconds: 600),
       vsync: this,
     );
+    _pulseController = AnimationController(
+      duration: const Duration(milliseconds: 2000),
+      vsync: this,
+    );
+    
     _fadeController.forward();
     _slideController.forward();
+    _pulseController.repeat(reverse: true);
+    
+    _initializeAppointments();
   }
 
   @override
   void dispose() {
     _fadeController.dispose();
     _slideController.dispose();
+    _pulseController.dispose();
     super.dispose();
+  }
+
+  void _initializeAppointments() {
+    setState(() {
+      allAppointments = [...widget.todayAppointments, ...widget.upcomingAppointments];
+      filteredAppointments = allAppointments;
+    });
+  }
+
+  void _filterAppointments() {
+    setState(() {
+      filteredAppointments = allAppointments.where((appointment) {
+        // Filtre par statut
+        bool statusMatch = selectedStatus == 'Tous' || appointment.statut.toLowerCase() == selectedStatus.toLowerCase();
+        
+        // Filtre par date
+        bool dateMatch = true;
+        if (selectedDateFilter == 'Aujourd\'hui') {
+          final today = DateTime.now();
+          final appointmentDate = appointment.dateTime;
+          dateMatch = appointmentDate != null && 
+              appointmentDate.year == today.year && 
+              appointmentDate.month == today.month && 
+              appointmentDate.day == today.day;
+        } else if (selectedDateFilter == 'Cette semaine') {
+          final now = DateTime.now();
+          final startOfWeek = now.subtract(Duration(days: now.weekday - 1));
+          final endOfWeek = startOfWeek.add(const Duration(days: 6));
+          final appointmentDate = appointment.dateTime;
+          dateMatch = appointmentDate != null && 
+              appointmentDate.isAfter(startOfWeek.subtract(const Duration(days: 1))) && 
+              appointmentDate.isBefore(endOfWeek.add(const Duration(days: 1)));
+        } else if (selectedDateFilter == 'Ce mois') {
+          final now = DateTime.now();
+          final appointmentDate = appointment.dateTime;
+          dateMatch = appointmentDate != null && 
+              appointmentDate.year == now.year && 
+              appointmentDate.month == now.month;
+        } else if (selectedDateFilter == 'Date spécifique' && selectedDate != null) {
+          final appointmentDate = appointment.dateTime;
+          dateMatch = appointmentDate != null && 
+              appointmentDate.year == selectedDate!.year && 
+              appointmentDate.month == selectedDate!.month && 
+              appointmentDate.day == selectedDate!.day;
+        }
+        
+        return statusMatch && dateMatch;
+      }).toList();
+    });
+  }
+
+  Future<void> _updateAppointmentStatus(AppointmentModel appointment, String newStatus) async {
+    try {
+      setState(() => isLoading = true);
+      
+      // Mettre à jour le statut dans Firestore
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(appointment.companyId)
+          .collection('appointments')
+          .doc(appointment.id)
+          .update({
+        'statut': newStatus,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      
+      // Mettre à jour la liste locale
+      setState(() {
+        final index = allAppointments.indexWhere((a) => a.id == appointment.id);
+        if (index != -1) {
+          allAppointments[index] = appointment.copyWith(statut: newStatus);
+        }
+        _filterAppointments();
+      });
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Statut mis à jour: $newStatus'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erreur lors de la mise à jour: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      setState(() => isLoading = false);
+    }
+  }
+
+  Future<void> _deleteAppointment(AppointmentModel appointment) async {
+    try {
+      setState(() => isLoading = true);
+      
+      // Supprimer le rendez-vous de Firestore
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(appointment.companyId)
+          .collection('appointments')
+          .doc(appointment.id)
+          .delete();
+      
+      // Mettre à jour la liste locale
+      setState(() {
+        allAppointments.removeWhere((a) => a.id == appointment.id);
+        _filterAppointments();
+      });
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Rendez-vous supprimé'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erreur lors de la suppression: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      setState(() => isLoading = false);
+    }
   }
 
   @override
@@ -2883,91 +3452,375 @@ class _ModernAppointmentsPageState extends State<_ModernAppointmentsPage> with T
     return DefaultTabController(
       length: 2,
       child: Scaffold(
+        backgroundColor: Colors.grey[50],
         appBar: AppBar(
           title: FadeTransition(
             opacity: _fadeController,
-            child: Text('Mes rendez-vous'),
+            child: Text(
+              'Mes Rendez-vous',
+              style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+            ),
           ),
           backgroundColor: Theme.of(context).colorScheme.primary,
+          elevation: 0,
           bottom: TabBar(
+            labelColor: Colors.white,
+            unselectedLabelColor: Colors.white70,
+            indicatorColor: Colors.white,
             tabs: [
-              Tab(text: 'Aujourd\'hui (${widget.todayAppointments.length})'),
-              Tab(text: 'À venir (${widget.upcomingAppointments.length})'),
+              Tab(
+                icon: Icon(Icons.today),
+                text: 'Aujourd\'hui (${widget.todayAppointments.length})',
+              ),
+              Tab(
+                icon: Icon(Icons.calendar_month),
+                text: 'Tous (${allAppointments.length})',
+              ),
             ],
           ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: () {
+                widget.onRefresh();
+                _initializeAppointments();
+              },
+              tooltip: 'Actualiser',
+            ),
+          ],
         ),
         body: TabBarView(
           children: [
-            _buildAppointmentsList(widget.todayAppointments, 'Aujourd\'hui'),
-            _buildAppointmentsList(widget.upcomingAppointments, 'À venir'),
+            _buildTodayAppointmentsTab(),
+            _buildAllAppointmentsTab(),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildAppointmentsList(List<AppointmentModel> appointments, String title) {
-    if (appointments.isEmpty) {
-      return FadeTransition(
-        opacity: _fadeController,
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.event_busy,
-                size: 64,
-                color: Colors.grey[400],
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Aucun rendez-vous $title',
-                style: GoogleFonts.poppins(
-                  fontSize: 18,
-                  color: Colors.grey[600],
-                ),
-              ),
-            ],
-          ),
-        ),
+  Widget _buildTodayAppointmentsTab() {
+    if (widget.todayAppointments.isEmpty) {
+      return _buildEmptyState(
+        icon: Icons.event_busy,
+        title: 'Aucun rendez-vous aujourd\'hui',
+        subtitle: 'Profitez de votre journée libre !',
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: appointments.length,
-      itemBuilder: (context, index) {
-        return SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.3),
-            end: Offset.zero,
-          ).animate(CurvedAnimation(
-            parent: _slideController,
-            curve: Interval(
-              index / appointments.length,
-              (index + 1) / appointments.length,
-              curve: Curves.easeOutCubic,
-            ),
-          )),
-          child: FadeTransition(
-            opacity: Tween<double>(
-              begin: 0.0,
-              end: 1.0,
+    return RefreshIndicator(
+      onRefresh: () async {
+        widget.onRefresh();
+        _initializeAppointments();
+      },
+      child: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: widget.todayAppointments.length,
+        itemBuilder: (context, index) {
+          final appointment = widget.todayAppointments[index];
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.3),
+              end: Offset.zero,
             ).animate(CurvedAnimation(
-              parent: _fadeController,
+              parent: _slideController,
               curve: Interval(
-                index / appointments.length,
-                (index + 1) / appointments.length,
-                curve: Curves.easeInOut,
+                index / widget.todayAppointments.length,
+                (index + 1) / widget.todayAppointments.length,
+                curve: Curves.easeOutCubic,
               ),
             )),
-            child: _ModernAppointmentCard(
-              appointment: appointments[index],
-              onTap: () {},
+            child: FadeTransition(
+              opacity: Tween<double>(
+                begin: 0.0,
+                end: 1.0,
+              ).animate(CurvedAnimation(
+                parent: _fadeController,
+                curve: Interval(
+                  index / widget.todayAppointments.length,
+                  (index + 1) / widget.todayAppointments.length,
+                  curve: Curves.easeInOut,
+                ),
+              )),
+              child: _ModernAppointmentCard(
+                appointment: appointment,
+                onTap: () => _showAppointmentDetails(appointment),
+                showActions: true,
+                onStatusUpdate: (newStatus) => _updateAppointmentStatus(appointment, newStatus),
+                onDelete: () => _deleteAppointment(appointment),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildAllAppointmentsTab() {
+    return Column(
+      children: [
+        // Filtres
+        Container(
+          padding: const EdgeInsets.all(16),
+          color: Colors.white,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Filtres',
+                style: GoogleFonts.poppins(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.grey.shade300),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: selectedStatus,
+                          isExpanded: true,
+                          items: statusOptions.map((status) => DropdownMenuItem(
+                            value: status,
+                            child: Text(status, style: GoogleFonts.poppins()),
+                          )).toList(),
+                          onChanged: (value) {
+                            setState(() => selectedStatus = value!);
+                            _filterAppointments();
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.grey.shade300),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: selectedDateFilter,
+                          isExpanded: true,
+                          items: dateFilterOptions.map((filter) => DropdownMenuItem(
+                            value: filter,
+                            child: Text(filter, style: GoogleFonts.poppins()),
+                          )).toList(),
+                          onChanged: (value) {
+                            setState(() => selectedDateFilter = value!);
+                            if (value == 'Date spécifique') {
+                              _selectDate();
+                            } else {
+                              selectedDate = null;
+                              _filterAppointments();
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (selectedDateFilter == 'Date spécifique' && selectedDate != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      Icon(Icons.calendar_today, size: 16, color: Colors.grey[600]),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Date sélectionnée: ${DateFormat('dd/MM/yyyy').format(selectedDate!)}',
+                        style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey[600]),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        
+        // Liste des rendez-vous
+        Expanded(
+          child: filteredAppointments.isEmpty
+              ? _buildEmptyState(
+                  icon: Icons.filter_list,
+                  title: 'Aucun rendez-vous trouvé',
+                  subtitle: 'Essayez de modifier vos filtres',
+                )
+              : RefreshIndicator(
+                  onRefresh: () async {
+                    widget.onRefresh();
+                    _initializeAppointments();
+                  },
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: filteredAppointments.length,
+                    itemBuilder: (context, index) {
+                      final appointment = filteredAppointments[index];
+                      return SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, 0.3),
+                          end: Offset.zero,
+                        ).animate(CurvedAnimation(
+                          parent: _slideController,
+                          curve: Interval(
+                            index / filteredAppointments.length,
+                            (index + 1) / filteredAppointments.length,
+                            curve: Curves.easeOutCubic,
+                          ),
+                        )),
+                        child: FadeTransition(
+                          opacity: Tween<double>(
+                            begin: 0.0,
+                            end: 1.0,
+                          ).animate(CurvedAnimation(
+                            parent: _fadeController,
+                            curve: Interval(
+                              index / filteredAppointments.length,
+                              (index + 1) / filteredAppointments.length,
+                              curve: Curves.easeInOut,
+                            ),
+                          )),
+                          child: _ModernAppointmentCard(
+                            appointment: appointment,
+                            onTap: () => _showAppointmentDetails(appointment),
+                            showActions: true,
+                            onStatusUpdate: (newStatus) => _updateAppointmentStatus(appointment, newStatus),
+                            onDelete: () => _deleteAppointment(appointment),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyState({required IconData icon, required String title, required String subtitle}) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            icon,
+            size: 64,
+            color: Colors.grey[400],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            title,
+            style: GoogleFonts.poppins(
+              fontSize: 18,
+              color: Colors.grey[600],
+              fontWeight: FontWeight.w600,
             ),
           ),
-        );
-      },
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            style: GoogleFonts.poppins(
+              fontSize: 14,
+              color: Colors.grey[500],
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _selectDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: selectedDate ?? DateTime.now(),
+      firstDate: DateTime.now().subtract(const Duration(days: 365)),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (picked != null) {
+      setState(() => selectedDate = picked);
+      _filterAppointments();
+    }
+  }
+
+  void _showAppointmentDetails(AppointmentModel appointment) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.calendar_today, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 8),
+            Text('Détails du rendez-vous'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _DetailRow('ID RDV', appointment.id.substring(0, 8)),
+            _DetailRow('Client ID', appointment.userId.substring(0, 8)),
+            _DetailRow('Service ID', appointment.serviceId.substring(0, 8)),
+            _DetailRow('Date', appointment.dateTime != null 
+                ? DateFormat('dd/MM/yyyy à HH:mm').format(appointment.dateTime!)
+                : 'Non définie'),
+            _DetailRow('Statut', appointment.statut),
+            if (appointment.notes != null && appointment.notes!.isNotEmpty)
+              _DetailRow('Notes', appointment.notes!),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Fermer'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _DetailRow(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(
+              '$label:',
+              style: GoogleFonts.poppins(
+                fontWeight: FontWeight.w600,
+                color: Colors.grey[700],
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: GoogleFonts.poppins(color: Colors.grey[800]),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -3141,8 +3994,9 @@ class _ModernProfilePageState extends State<_ModernProfilePage> with TickerProvi
 
 class _ModernCalendarPage extends StatefulWidget {
   final String employeeId;
+  final String companyId;
   final Color primaryColor;
-  const _ModernCalendarPage({required this.employeeId, required this.primaryColor});
+  const _ModernCalendarPage({required this.employeeId, required this.companyId, required this.primaryColor});
 
   @override
   State<_ModernCalendarPage> createState() => _ModernCalendarPageState();
@@ -3164,12 +4018,27 @@ class _ModernCalendarPageState extends State<_ModernCalendarPage> {
   Future<void> _loadAvailabilities() async {
     setState(() { isLoading = true; });
     try {
+      // Utiliser la nouvelle structure companies
       final snapshot = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(widget.companyId)
+          .collection('users')
+          .doc(widget.employeeId)
           .collection('availabilities')
-          .where('employeeId', isEqualTo: widget.employeeId)
           .get();
       setState(() {
-        availabilities = snapshot.docs.map((doc) => {...doc.data(), 'id': doc.id}).toList();
+        // Adapter le format des données à la nouvelle structure
+        availabilities = snapshot.docs.map((doc) {
+          final data = doc.data();
+          return {
+            'id': doc.id,
+            'day': data['dayOfWeek'] ?? data['day'] ?? '', // Compatibilité avec l'ancien format
+            'start': data['startTime'] ?? data['start'] ?? '',
+            'end': data['endTime'] ?? data['end'] ?? '',
+            'date': data['date'],
+            'isAvailable': data['isAvailable'] ?? true,
+          };
+        }).toList();
         isLoading = false;
       });
     } catch (e) {
@@ -3559,7 +4428,7 @@ void _showEditAppointmentDialog(BuildContext context, AppointmentModel appointme
                 employeeId: appointment.employeeId,
                 dateTime: updatedDateTime,
                 statut: appointment.statut,
-                notes: newNotes,
+                notes: newNotes, companyId: '', availabilityId: '',
               );
               try {
                 final firebaseInitializer = FirebaseInitializer();
@@ -3612,6 +4481,39 @@ void _showCancelAppointmentDialog(BuildContext context, AppointmentModel appoint
           },
           style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
           child: Text('Oui, annuler'),
+        ),
+      ],
+    ),
+  );
+}
+
+void _showDeleteAppointmentDialog(BuildContext context, AppointmentModel appointment, VoidCallback onDelete) {
+  showDialog(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Row(
+        children: [
+          Icon(Icons.delete, color: Colors.red),
+          const SizedBox(width: 8),
+          Text('Supprimer le rendez-vous', style: GoogleFonts.poppins(fontWeight: FontWeight.bold)),
+        ],
+      ),
+      content: Text(
+        'Êtes-vous sûr de vouloir supprimer ce rendez-vous ? Cette action est irréversible.',
+        style: GoogleFonts.poppins(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('Annuler'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            Navigator.pop(context);
+            onDelete();
+          },
+          style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+          child: Text('Supprimer', style: TextStyle(color: Colors.white)),
         ),
       ],
     ),

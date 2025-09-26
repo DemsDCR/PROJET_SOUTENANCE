@@ -6,6 +6,7 @@ class ServiceModel {
   final String description;
   final int duree; // en minutes
   final double prix;
+  final String companyId; // ID de la PME propriétaire
 
   ServiceModel({
     required this.id,
@@ -13,6 +14,7 @@ class ServiceModel {
     required this.description,
     required this.duree,
     required this.prix,
+    required this.companyId,
   });
 
   factory ServiceModel.fromMap(Map<String, dynamic> map, String id) {
@@ -22,6 +24,7 @@ class ServiceModel {
       description: map['description'] ?? '',
       duree: map['duree'] ?? 60,
       prix: (map['prix'] ?? 0.0).toDouble(),
+      companyId: map['companyId'] ?? '',
     );
   }
 
@@ -31,6 +34,7 @@ class ServiceModel {
       'description': description,
       'duree': duree,
       'prix': prix,
+      'companyId': companyId,
     };
   }
 }

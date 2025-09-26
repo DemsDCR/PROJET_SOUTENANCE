@@ -6,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:http/http.dart' as http;
 import '../../fcm_config.dart';
 import '../models/notification_model.dart';
+import '../services/notification_service.dart';
 import 'package:intl/intl.dart';
 
 class FirebaseInitializer {
@@ -125,11 +126,26 @@ class FirebaseInitializer {
       throw Exception('Ce créneau est déjà réservé.');
     }
     
+    // Sauvegarder dans la nouvelle structure multi-PME
+    if (appointment.companyId.isNotEmpty) {
+      await _firestore
+          .collection('companies')
+          .doc(appointment.companyId)
+          .collection('appointments')
+          .doc(appointment.id)
+          .set(appointment.toMap());
+      print(' Rendez-vous créé dans la nouvelle structure multi-PME');
+    }
+    
+    // Maintenir la compatibilité avec l'ancienne collection
     final docRef = await _firestore.collection('appointments').add(appointment.toMap());
     await _firestore.collection('appointments').doc(docRef.id).update({'id': docRef.id});
+    print(' Rendez-vous créé dans l\'ancienne collection (compatibilité)');
     
     // Notifier le client et l'employé
     try {
+      print(' Création des notifications pour le rendez-vous...');
+      
       // Récupérer les infos utilisateur et employé
       final userDoc = await _firestore.collection('users').doc(appointment.userId).get();
       final employeeDoc = await _firestore.collection('users').doc(appointment.employeeId).get();
@@ -144,37 +160,36 @@ class FirebaseInitializer {
       final dateFormat = DateFormat('dd/MM/yyyy à HH:mm');
       final dateStr = appointment.dateTime != null ? dateFormat.format(appointment.dateTime!) : '';
       
-      // Notification pour l'employé (simplifiée avec données essentielles)
-      final employeeNotification = NotificationModel(
-        id: '',
+      // Utiliser le service de notification unifié
+      final notificationService = NotificationService();
+      
+      // Notification pour l'employé (PRIORITÉ HAUTE)
+      print('📱 Notification employé: ${appointment.employeeId}');
+      await notificationService.createAppointmentNotification(
         userId: appointment.employeeId,
-        title: 'Nouveau rendez-vous',
-        body: 'Vous avez un nouveau rendez-vous',
-        date: DateTime.now(),
-        read: false,
+        title: '🆕 Nouveau rendez-vous',
+        body: 'Vous avez un nouveau rendez-vous de $userName pour $serviceName le $dateStr',
+        companyId: appointment.companyId,
         serviceName: serviceName,
         clientId: appointment.userId,
         appointmentDate: dateStr,
       );
       
-      // Enregistrer directement dans Firestore
-      await _firestore.collection('notifications').add(employeeNotification.toMap());
-      
-      // Envoyer la notification FCM
+      // Envoyer la notification FCM push à l'employé
+      print('📲 Envoi FCM à l\'employé: ${appointment.employeeId}');
       await sendFcmNotificationToUser(
         appointment.employeeId,
-        'Nouveau rendez-vous',
-        'Vous avez un nouveau rendez-vous',
+        '🆕 Nouveau rendez-vous',
+        'Vous avez un nouveau rendez-vous de $userName pour $serviceName',
       );
       
-      // Notification pour le client (simplifiée)
-      await sendFcmNotificationToUser(
-        appointment.userId,
-        'Rendez-vous confirmé',
-        'Votre rendez-vous est confirmé',
-      );
+      print(' Notification employé créée - En attente de confirmation');
+      
+      print(' Notifications initiales traitées - RDV en attente de confirmation');
+      
     } catch (e) {
-      // On ignore les erreurs de notification pour ne pas bloquer la création
+      print(' Erreur lors de la création des notifications: $e');
+      // On ignore les erreurs de notification pour ne pas bloquer la création du rendez-vous
     }
     return docRef.id;
   }
@@ -182,6 +197,60 @@ class FirebaseInitializer {
   // Mettre à jour un rendez-vous
   Future<void> updateAppointment(AppointmentModel appointment) async {
     await _firestore.collection('appointments').doc(appointment.id).update(appointment.toMap());
+    
+    // Si c'est une mise à jour vers "confirmé", notifier le client
+    if (appointment.statut.toLowerCase() == 'confirmé' || 
+        appointment.statut.toLowerCase() == 'confirme' ||
+        appointment.statut.toLowerCase() == 'confirmed') {
+      await _notifyClientOfConfirmation(appointment);
+    }
+  }
+  
+  // Notifier le client de la confirmation du rendez-vous
+  Future<void> _notifyClientOfConfirmation(AppointmentModel appointment) async {
+    try {
+      print('🔔 Notification de confirmation au client: ${appointment.userId}');
+      
+      // Récupérer les informations nécessaires
+      final employeeDoc = await _firestore.collection('users').doc(appointment.employeeId).get();
+      final serviceDoc = await _firestore.collection('services').doc(appointment.serviceId).get();
+      
+      if (!employeeDoc.exists || !serviceDoc.exists) {
+        print(' ERREUR: Employé ou service non trouvé pour la notification');
+        return;
+      }
+      
+      final employeeName = employeeDoc.data()?['nom'] ?? 'Employé';
+      final serviceName = serviceDoc.data()?['nom'] ?? 'Service';
+      
+      // Formater la date
+      final dateFormat = DateFormat('dd/MM/yyyy à HH:mm');
+      final dateStr = appointment.dateTime != null ? dateFormat.format(appointment.dateTime!) : '';
+      
+      // Créer la notification de confirmation
+      final notificationService = NotificationService();
+      await notificationService.createAppointmentNotification(
+        userId: appointment.userId,
+        title: ' Rendez-vous confirmé !',
+        body: 'Votre rendez-vous avec $employeeName pour $serviceName le $dateStr a été confirmé !',
+        companyId: appointment.companyId,
+        serviceName: serviceName,
+        clientId: appointment.userId,
+        appointmentDate: dateStr,
+      );
+      
+      // Envoyer la notification FCM push
+      await sendFcmNotificationToUser(
+        appointment.userId,
+        ' Rendez-vous confirmé !',
+        'Votre rendez-vous avec $employeeName pour $serviceName a été confirmé !',
+      );
+      
+      print(' Client notifié de la confirmation avec succès');
+      
+    } catch (e) {
+      print(' ERREUR lors de la notification de confirmation: $e');
+    }
   }
 
 Future<void> deleteAppointment(String appointmentId) async {
@@ -209,26 +278,64 @@ Future<void> deleteAppointment(String appointmentId) async {
         serviceId: updated.serviceId,
         dateTime: updated.dateTime,
         statut: 'en_attente',
-        notes: updated.notes,
+        notes: updated.notes, companyId: '', availabilityId: '',
       );
     }
+    
+    // Sauvegarder la mise à jour
     await _firestore.collection('appointments').doc(updated.id).update(updated.toMap());
+    
+    // Si c'est une confirmation, notifier le client
+    if (updated.statut.toLowerCase() == 'confirmé' || 
+        updated.statut.toLowerCase() == 'confirme' ||
+        updated.statut.toLowerCase() == 'confirmed') {
+      await _notifyClientOfConfirmation(updated);
+    }
   }
 
+  // Confirmer un rendez-vous et notifier le client
+  Future<void> confirmAppointment(String appointmentId) async {
+    try {
+      print('🔔 Confirmation du rendez-vous: $appointmentId');
+      
+      // Récupérer le rendez-vous
+      final appointmentDoc = await _firestore.collection('appointments').doc(appointmentId).get();
+      if (!appointmentDoc.exists) {
+        throw Exception('Rendez-vous non trouvé');
+      }
+      
+      // Mettre à jour le statut
+      final updatedAppointment = AppointmentModel.fromMap(appointmentDoc.data()!, appointmentId);
+      final confirmedAppointment = updatedAppointment.copyWith(statut: 'confirmé');
+      
+      // Sauvegarder et notifier
+      await updateAppointment(confirmedAppointment);
+      
+      print(' Rendez-vous confirmé avec succès');
+      
+    } catch (e) {
+      print(' ERREUR lors de la confirmation: $e');
+      rethrow;
+    }
+  }
+  
   // Envoyer une notification FCM à un utilisateur
   Future<void> sendFcmNotificationToUser(String userId, String title, String body) async {
     final userDoc = await _firestore.collection('users').doc(userId).get();
     final fcmToken = userDoc.data()?['fcmToken'];
     
     if (fcmToken == null) {
+      print(' Token FCM manquant pour l\'utilisateur: $userId');
       return;
     }
+    
+    print(' Envoi de notification FCM à l\'utilisateur: $userId');
+    print(' Token FCM: ${fcmToken.substring(0, 20)}...');
     
     final serverKey = fcmServerKey;
     final url = Uri.parse('https://fcm.googleapis.com/fcm/send');
     
     try {
-      await Future.delayed(Duration(milliseconds: 100));
       await Future(() async {
         final response = await http.post(
           url,
@@ -244,9 +351,17 @@ Future<void> deleteAppointment(String appointmentId) async {
             }
           }''',
         );
+        
+        print(' Réponse FCM: ${response.statusCode} - ${response.body}');
+        
+        if (response.statusCode == 200) {
+          print(' Notification FCM envoyée avec succès');
+        } else {
+          print(' Erreur FCM: ${response.statusCode}');
+        }
       });
     } catch (e) {
-      // Gestion silencieuse de l'erreur FCM
+      print(' Erreur lors de l\'envoi FCM: $e');
     }
     
     // Enregistrer la notification dans Firestore
@@ -264,7 +379,7 @@ Future<void> deleteAppointment(String appointmentId) async {
       );
       await _firestore.collection('notifications').add(notif.toMap());
     } catch (e) {
-      // Gestion silencieuse de l'erreur Firestore
+      print(' Erreur lors de l\'enregistrement Firestore: $e');
     }
   }
 } 

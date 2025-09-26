@@ -6,6 +6,10 @@ import 'screens/auth/register_screen.dart';
 import 'screens/admin/admin_dashboard_screen.dart';
 import 'screens/client/client_home_screen.dart';
 import 'screens/employee/employee_home_screen.dart';
+import 'screens/super_admin/super_admin_dashboard_screen.dart';
+import 'screens/super_admin/super_admin_navigation_screen.dart';
+import 'screens/client/company_selection_screen.dart';
+import 'screens/client/client_welcome_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -13,8 +17,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  print('Notification reçue en arrière-plan: \\${message.messageId}');
 }
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(
@@ -23,6 +27,7 @@ void main() async {
   FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
   runApp(const MyApp());
 }
+
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
@@ -33,22 +38,22 @@ class MyApp extends StatelessWidget {
       title: 'Rendez-vous',
       theme: ThemeData(
         useMaterial3: true,
-        primaryColor: const Color(0xFF2196F3), // Bleu moderne
-        scaffoldBackgroundColor: const Color(0xFFF7FAFC), // Gris très clair
-        textTheme: GoogleFonts.interTextTheme(Theme.of(context).textTheme),
+        primaryColor: const Color(0xFF2196F3),
+        scaffoldBackgroundColor: const Color(0xFFF7FAFC),
+        textTheme: GoogleFonts.interTextTheme(),
         appBarTheme: const AppBarTheme(
           titleTextStyle: TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.w600,
             color: Colors.white,
           ),
-          backgroundColor: Color(0xFF2196F3), // Bleu principal
+          backgroundColor: Color(0xFF2196F3),
           foregroundColor: Colors.white,
           elevation: 0,
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF2196F3), // Bleu principal
+            backgroundColor: const Color(0xFF2196F3),
             foregroundColor: Colors.white,
             textStyle: GoogleFonts.inter(
               fontSize: 16,
@@ -61,7 +66,7 @@ class MyApp extends StatelessWidget {
             elevation: 2,
           ),
         ),
-        cardTheme: CardTheme(
+        cardTheme: CardThemeData(
           color: Colors.white,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -100,8 +105,10 @@ class MyApp extends StatelessWidget {
         '/login': (context) => const LoginScreen(),
         '/register': (context) => const RegisterScreen(),
         '/admin/dashboard': (context) => const AdminDashboardScreen(),
-        '/client/home': (context) => const ClientHomeScreen(),
+        '/company-selection': (context) => const CompanySelectionScreen(),
+        '/client/welcome': (context) => const ClientWelcomeScreen(),
         '/employee/home': (context) => const EmployeeHomeScreen(),
+        '/super-admin/navigation': (context) => const SuperAdminNavigationScreen(),
       },
     );
   }

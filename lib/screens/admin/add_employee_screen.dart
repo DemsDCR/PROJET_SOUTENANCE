@@ -5,7 +5,12 @@ import '../../services/firestore_service.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AddEmployeeScreen extends StatefulWidget {
-  const AddEmployeeScreen({super.key});
+  final String companyId; // Ajout du companyId requis
+  
+  const AddEmployeeScreen({
+    super.key,
+    required this.companyId,
+  });
 
   @override
   State<AddEmployeeScreen> createState() => _AddEmployeeScreenState();
@@ -55,12 +60,21 @@ class _AddEmployeeScreenState extends State<AddEmployeeScreen> with TickerProvid
     });
 
     try {
-      final userDoc = FirebaseFirestore.instance.collection('users').doc();
+      // Utiliser la structure multi-PME pour ajouter l'employé
+      final userDoc = FirebaseFirestore.instance
+          .collection('companies')
+          .doc(widget.companyId)
+          .collection('users')
+          .doc();
+      
       await userDoc.set({
         'nom': nom,
         'email': email,
         'role': 'employee',
         'specialite': specialite,
+        'companyId': widget.companyId, // Ajouter le companyId
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
 
       if (mounted) {
