@@ -77,6 +77,37 @@ class FirestoreService {
     await _firestore.collection('users').doc(userId).delete();
   }
 
+  // Supprimer un employé d'une entreprise (et optionnellement du global)
+  Future<void> deleteEmployeeFromCompany({
+    required String companyId,
+    required String employeeId,
+    bool alsoDeleteGlobalUser = true,
+  }) async {
+    try {
+      // 1. Supprimer l'utilisateur de la collection de l'entreprise
+      await _firestore
+          .collection('companies')
+          .doc(companyId)
+          .collection('users')
+          .doc(employeeId)
+          .delete();
+
+      // 2. Optionnel: supprimer aussi du global
+      if (alsoDeleteGlobalUser) {
+        final globalDoc = await _firestore.collection('users').doc(employeeId).get();
+        if (globalDoc.exists) {
+          await _firestore.collection('users').doc(employeeId).delete();
+        }
+      }
+
+      // Invalider les caches potentiels
+      _cacheService.invalidateCache('user_$employeeId');
+      _cacheService.invalidateCachePattern('all_users');
+    } catch (e) {
+      throw Exception("Erreur lors de la suppression de l'employé: $e");
+    }
+  }
+
   // Obtenir tous les utilisateurs
   Future<List<UserModel>> getAllUsers() async {
     final snapshot = await _firestore.collection('users').get();
@@ -91,6 +122,16 @@ class FirestoreService {
         .get();
     return snapshot.docs.map((doc) => UserModel.fromMap(doc.data(), doc.id)).toList();
   }
+  // Obtenir les employés d'une PME spécifique
+  Future<List<UserModel>> getEmployeesByCompany(String companyId) async {
+    final snapshot = await _firestore
+        .collection('users')
+        .where('role', isEqualTo: 'employee')
+        .where('companyId', isEqualTo: companyId)
+        .get();
+    return snapshot.docs.map((doc) => UserModel.fromMap(doc.data(), doc.id)).toList();
+  }
+
 
   // === GESTION DES SERVICES ===
   
@@ -211,7 +252,6 @@ class FirestoreService {
           return ServiceModel.fromMap(serviceDoc.data()!, serviceId);
         }
       }
-      
       // 3. Fallback vers l'ancienne collection
       final doc = await _firestore.collection('services').doc(serviceId).get();
       if (doc.exists) {
@@ -248,7 +288,6 @@ class FirestoreService {
       throw Exception('Erreur lors de la mise à jour du service: $e');
     }
   }
-
   // Supprimer un service
   Future<void> deleteService(String serviceId, String companyId) async {
     try {
@@ -267,16 +306,12 @@ class FirestoreService {
       throw Exception('Erreur lors de la suppression du service: $e');
     }
   }
-
-  // === MIGRATION AUTOMATIQUE ===
-  
   // Vérifier et migrer automatiquement les services existants
   Future<void> _checkAndMigrateServices() async {
     if (_migrationChecked) return; // Éviter les migrations multiples
     
     try {
       _migrationChecked = true;
-      
       // 1. Vérifier s'il y a des services dans l'ancienne collection
       final oldServicesSnapshot = await _firestore.collection('services').get();
       
@@ -299,7 +334,6 @@ class FirestoreService {
             print(' Service ${serviceData['nom']} sans companyId - ignoré');
             continue;
           }
-          
           // 3. Vérifier que la PME existe
           final companyDoc = await _firestore
               .collection('companies')
@@ -310,7 +344,6 @@ class FirestoreService {
             print(' PME $companyId n\'existe pas pour le service ${serviceData['nom']} - ignoré');
             continue;
           }
-          
           // 4. Créer le service dans la nouvelle structure
           await _firestore
               .collection('companies')
@@ -318,15 +351,12 @@ class FirestoreService {
               .collection('services')
               .doc(doc.id)
               .set(serviceData);
-          
           migratedCount++;
-          
         } catch (e) {
           print(' Erreur lors de la migration du service ${doc.id}: $e');
           errorCount++;
         }
       }
-      
       print(' Migration automatique terminée: $migratedCount services migrés, $errorCount erreurs');
       
     } catch (e) {

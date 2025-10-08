@@ -1,38 +1,29 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:table_calendar/table_calendar.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'dart:convert';
 import 'package:rende_vous/services/auth_service.dart';
-import 'package:rende_vous/services/company_service.dart';
 import 'package:rende_vous/services/availability_service.dart';
+import 'package:rende_vous/services/firebase_initializer.dart';
 import 'package:rende_vous/models/appointment_model.dart';
-import 'package:rende_vous/models/company_model.dart';
 import 'package:rende_vous/models/service_model.dart';
 import 'package:rende_vous/models/user_model.dart';
-import 'package:rende_vous/models/availability_model.dart';
-import 'package:rende_vous/utils/price_converter.dart';
-import 'package:rende_vous/utils/admin_permissions.dart';
-import 'package:rende_vous/screens/auth/login_screen.dart';
 import 'package:rende_vous/screens/client/company_selection_screen.dart';
 import 'package:rende_vous/screens/client/client_notifications_screen.dart';
-import 'package:rende_vous/screens/client/client_welcome_screen.dart';
 import './business_hours_view.dart';
-import '../../services/firebase_initializer.dart';
-import '../../services/firestore_service.dart';
 import '../../services/notification_service.dart';
-import '../../models/notification_model.dart';
 import 'client_appointments_screen.dart';
 
 class ClientHomeScreen extends StatefulWidget {
   final String selectedCompanyId;
   final String selectedCompanyName;
-  
+
   const ClientHomeScreen({
-    super.key, 
+    super.key,
     required this.selectedCompanyId,
     required this.selectedCompanyName,
   });
@@ -41,7 +32,8 @@ class ClientHomeScreen extends StatefulWidget {
   State<ClientHomeScreen> createState() => _ClientHomeScreenState();
 }
 
-class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProviderStateMixin {
+class _ClientHomeScreenState extends State<ClientHomeScreen>
+    with TickerProviderStateMixin {
   // Couleurs modernes identiques au dashboard admin
   final Color primaryColor = const Color(0xFF2196F3); // Bleu principal du thème
   final Color accentColor = const Color(0xFF1976D2); // Bleu foncé accent
@@ -49,46 +41,55 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
   final Color successColor = const Color(0xFF4CAF50);
   final Color warningColor = const Color(0xFFFF9800);
   final Color infoColor = const Color(0xFF2196F3);
-  
+
   final AuthService _authService = AuthService();
   final NotificationService _notificationService = NotificationService();
-  
+
   String clientName = 'Client';
   String clientEmail = '';
   List<ServiceModel> services = [];
   List<UserModel> employees = [];
+  String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  bool _isSearchFocused = false;
+  String _searchScope = 'all'; // all | services | employees
+  Timer? _searchDebounce;
+  List<UserModel> filteredEmployees = [];
   List<AppointmentModel> myAppointments = [];
+  List<dynamic> filteredResults = [];
+
   bool isLoading = true;
   int selectedIndex = 0;
   int unreadNotifications = 0;
-  
+
   // Variables pour les disponibilités
   List<Map<String, dynamic>> availableSlots = [];
   String? selectedAvailabilityId;
 
   final List<_NavigationItem> navItems = [
-    _NavigationItem("Accueil", Icons.home),
-    _NavigationItem("Mes Rendez-vous", Icons.calendar_today),
-    _NavigationItem("Prendre RDV", Icons.add_circle),
-    _NavigationItem("Services", Icons.design_services),
-    _NavigationItem("Nos Experts", Icons.people),
-    _NavigationItem("Profil", Icons.person_outline),
-    _NavigationItem("Déconnexion", Icons.logout),
+    _NavigationItem('Accueil', Icons.home),
+    _NavigationItem('Mes Rendez-vous', Icons.calendar_today),
+    _NavigationItem('Prendre RDV', Icons.add_circle),
+    _NavigationItem('Services', Icons.design_services),
+    _NavigationItem('Nos Experts', Icons.people),
+    _NavigationItem('Profil', Icons.person_outline),
+    _NavigationItem('Déconnexion', Icons.logout),
   ];
 
-  final TextEditingController searchController = TextEditingController();
-  String searchQuery = '';
+  // Removed unused FirestoreService reference
 
   late AnimationController _animationController;
   late AnimationController _staggeredController;
   late Animation<double> _fadeAnimation;
   late Animation<Offset> _slideAnimation;
   late Animation<double> _scaleAnimation;
+  // affiche la section réservation
 
   @override
   void initState() {
     super.initState();
-    
+
     // Optimisation des animations avec des durées réduites
     _animationController = AnimationController(
       duration: const Duration(milliseconds: 400), // Réduit de 800ms à 400ms
@@ -98,25 +99,27 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
       duration: const Duration(milliseconds: 600), // Réduit de 1200ms à 600ms
       vsync: this,
     );
-    
+
     // Utilisation de courbes plus performantes
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut), // Plus rapide que easeInOut
+      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
     );
-    
+
     _slideAnimation = Tween<Offset>(
       begin: const Offset(0, 0.2), // Réduit le déplacement
       end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut));
-    
-    _scaleAnimation = Tween<double>(begin: 0.9, end: 1.0).animate( // Réduit l'échelle
+    ).animate(
+        CurvedAnimation(parent: _animationController, curve: Curves.easeOut));
+
+    _scaleAnimation = Tween<double>(begin: 0.9, end: 1.0).animate(
+      // Réduit l'échelle
       CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
     );
 
     // Démarrer les animations immédiatement
     _animationController.forward();
     _staggeredController.forward();
-    
+
     _registerFcmToken();
     _loadClientInfo();
     _loadServices();
@@ -128,15 +131,15 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
   void _listenNotifications() {
     final user = _authService.currentUser;
     if (user == null || widget.selectedCompanyId.isEmpty) return;
-    
+
     try {
       // Utiliser le service de notifications pour l'écoute en temps réel
       _notificationService
           .listenToNotifications(
-            userId: user.uid,
-            companyId: widget.selectedCompanyId,
-            unreadOnly: true,
-          )
+        userId: user.uid,
+        companyId: widget.selectedCompanyId,
+        unreadOnly: true,
+      )
           .listen((notifications) {
         if (mounted) {
           setState(() {
@@ -151,28 +154,29 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
         }
       });
     } catch (e) {
-      print(' Erreur lors de l\'initialisation de l\'écoute des notifications: $e');
+      print(
+          ' Erreur lors de l\'initialisation de l\'écoute des notifications: $e');
     }
   }
 
   Future<void> _registerFcmToken() async {
     final user = _authService.currentUser;
     if (user == null) return;
-    
+
     try {
       // Utiliser le service de notifications pour enregistrer le token
       await _notificationService.registerFcmToken(
         user.uid,
         companyId: widget.selectedCompanyId,
       );
-      
+
       // Demander les permissions de notification
       await FirebaseMessaging.instance.requestPermission(
         alert: true,
         badge: true,
         sound: true,
       );
-      
+
       print(' Token FCM enregistré et permissions accordées');
     } catch (e) {
       print(' Erreur lors de l\'enregistrement du token FCM: $e');
@@ -184,7 +188,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
   void dispose() {
     _animationController.dispose();
     _staggeredController.dispose();
-    searchController.dispose();
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    _searchDebounce?.cancel();
     super.dispose();
   }
 
@@ -210,20 +216,23 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
 
   Future<void> _loadServices() async {
     try {
-      if (widget.selectedCompanyId == null || widget.selectedCompanyId!.isEmpty) {
+      if (widget.selectedCompanyId == null ||
+          widget.selectedCompanyId!.isEmpty) {
         setState(() {
           services = [];
         });
         return;
       }
-      
+
       final snapshot = await FirebaseFirestore.instance
           .collection('companies')
           .doc(widget.selectedCompanyId)
           .collection('services')
           .get();
       setState(() {
-        services = snapshot.docs.map((doc) => ServiceModel.fromMap(doc.data(), doc.id)).toList();
+        services = snapshot.docs
+            .map((doc) => ServiceModel.fromMap(doc.data(), doc.id))
+            .toList();
       });
     } catch (e) {
       print('Erreur lors du chargement des services: $e');
@@ -232,21 +241,24 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
 
   Future<void> _loadEmployees() async {
     try {
-      if (widget.selectedCompanyId == null || widget.selectedCompanyId!.isEmpty) {
+      if (widget.selectedCompanyId == null ||
+          widget.selectedCompanyId!.isEmpty) {
         setState(() {
           employees = [];
         });
         return;
       }
-      
+
       final snapshot = await FirebaseFirestore.instance
           .collection('companies')
           .doc(widget.selectedCompanyId)
           .collection('users')
           .where('role', isEqualTo: 'employee')
           .get();
-      final employeesList = snapshot.docs.map((doc) => UserModel.fromMap(doc.data(), doc.id)).toList();
-      
+      final employeesList = snapshot.docs
+          .map((doc) => UserModel.fromMap(doc.data(), doc.id))
+          .toList();
+
       setState(() {
         employees = employeesList;
       });
@@ -259,13 +271,14 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
-        if (widget.selectedCompanyId == null || widget.selectedCompanyId!.isEmpty) {
+        if (widget.selectedCompanyId == null ||
+            widget.selectedCompanyId!.isEmpty) {
           setState(() {
             myAppointments = [];
           });
           return;
         }
-        
+
         final snapshot = await FirebaseFirestore.instance
             .collection('companies')
             .doc(widget.selectedCompanyId)
@@ -273,7 +286,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
             .where('userId', isEqualTo: user.uid)
             .get();
         setState(() {
-          myAppointments = snapshot.docs.map((doc) => AppointmentModel.fromMap(doc.data(), doc.id)).toList();
+          myAppointments = snapshot.docs
+              .map((doc) => AppointmentModel.fromMap(doc.data(), doc.id))
+              .toList();
         });
       }
     } catch (e) {
@@ -286,19 +301,26 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
       _animationController.forward();
     }
   }
+// Méthodes utilitaires de filtrage dynamiques
+List<ServiceModel> _visibleServices() {
+  if (_searchQuery.isEmpty) return services;
+  final q = _searchQuery.toLowerCase();
+  return services.where((s) {
+    final name = (s.nom).toLowerCase();
+    final desc = (s.description ?? '').toLowerCase();
+    return name.contains(q) || desc.contains(q);
+  }).toList();
+}
 
-  void _onTabChanged(int index) {
-    setState(() {
-      selectedIndex = index;
-      if (index != 0) {
-        searchQuery = '';
-        searchController.clear();
-      }
-    });
-  }
-
-
-
+List<UserModel> _visibleEmployees() {
+  if (_searchQuery.isEmpty) return employees;
+  final q = _searchQuery.toLowerCase();
+  return employees.where((e) {
+    final name = e.nom.toLowerCase();
+    final spec = (e.specialite ?? '').toLowerCase();
+    return name.contains(q) || spec.contains(q);
+  }).toList();
+}
   @override
   Widget build(BuildContext context) {
     return Theme(
@@ -339,10 +361,91 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
           ),
           backgroundColor: primaryColor,
           elevation: 0,
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(108),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    padding: const EdgeInsets.all(1.2),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      gradient: _isSearchFocused
+                          ? LinearGradient(colors: [accentColor, primaryColor])
+                          : LinearGradient(colors: [Colors.white, Colors.white]),
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(13),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.06),
+                            blurRadius: 10,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: TextField(
+                        focusNode: _searchFocusNode
+                          ..addListener(() {
+                            if (mounted) {
+                              setState(() => _isSearchFocused = _searchFocusNode.hasFocus);
+                            }
+                          }),
+                        controller: _searchController,
+                        onChanged: (value) {
+                          _searchDebounce?.cancel();
+                          _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+                            if (mounted) setState(() => _searchQuery = value.trim());
+                          });
+                        },
+                        style: GoogleFonts.poppins(fontSize: 14),
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Rechercher un service ou un employé...',
+                          hintStyle: GoogleFonts.poppins(color: Colors.grey.shade600),
+                          prefixIcon: const Icon(Icons.search, color: Colors.grey),
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_searchQuery.isNotEmpty)
+                                IconButton(
+                                  icon: const Icon(Icons.clear, color: Colors.grey),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                ),
+                            ],
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(13),
+                            borderSide: BorderSide.none,
+                          ),
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 0),
+                ],
+              ),
+            ),
+          ),
           flexibleSpace: Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [primaryColor, accentColor, primaryColor.withOpacity(0.8)],
+                colors: [
+                  primaryColor,
+                  accentColor,
+                  primaryColor.withOpacity(0.8)
+                ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -377,11 +480,14 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
               child: Stack(
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.notifications_outlined, color: Colors.white),
+                    icon: const Icon(Icons.notifications_outlined,
+                        color: Colors.white),
                     onPressed: () {
                       Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (context) => ClientNotificationsScreen(companyId: widget.selectedCompanyId)),
+                        MaterialPageRoute(
+                            builder: (context) => ClientNotificationsScreen(
+                                companyId: widget.selectedCompanyId)),
                       );
                     },
                     tooltip: 'Notifications',
@@ -392,13 +498,16 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                       top: 8,
                       child: Container(
                         padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
+                        decoration: const BoxDecoration(
                           color: Colors.red,
                           shape: BoxShape.circle,
                         ),
                         child: Text(
                           unreadNotifications.toString(),
-                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold),
                         ),
                       ),
                     ),
@@ -419,29 +528,32 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                     showDialog(
                       context: context,
                       barrierDismissible: false,
-                      builder: (context) => const Center(child: CircularProgressIndicator()),
+                      builder: (context) =>
+                          const Center(child: CircularProgressIndicator()),
                     );
-                    
+
                     // Déconnexion avec gestion d'erreur Firebase
                     try {
                       await _authService.signOut();
                     } catch (firebaseError) {
-                      print('Erreur Firebase lors de la déconnexion: $firebaseError');
+                      print(
+                          'Erreur Firebase lors de la déconnexion: $firebaseError');
                       // Continuer même en cas d'erreur Firebase
                     }
-                    
+
                     if (mounted) {
                       // Fermer le dialog
                       Navigator.of(context).pop();
-                      
+
                       // Nettoyer la navigation et rediriger
-                      Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                      Navigator.of(context)
+                          .pushNamedAndRemoveUntil('/login', (route) => false);
                     }
                   } catch (e) {
                     if (mounted) {
                       // Fermer le dialog en cas d'erreur
                       Navigator.of(context).pop();
-                      
+
                       // Afficher l'erreur et rediriger quand même
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
@@ -449,9 +561,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                           backgroundColor: Colors.red,
                         ),
                       );
-                      
+
                       // Rediriger vers login
-                      Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                      Navigator.of(context)
+                          .pushNamedAndRemoveUntil('/login', (route) => false);
                     }
                   }
                 },
@@ -520,7 +633,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                                     ),
                                     const SizedBox(height: 4),
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
                                       decoration: BoxDecoration(
                                         color: Colors.white.withOpacity(0.2),
                                         borderRadius: BorderRadius.circular(12),
@@ -560,62 +674,78 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                     itemCount: navItems.length,
                     itemBuilder: (context, index) {
                       return Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        margin: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(12),
-                          color: selectedIndex == index ? accentColor.withOpacity(0.08) : Colors.transparent,
+                          color: selectedIndex == index
+                              ? accentColor.withOpacity(0.08)
+                              : Colors.transparent,
                         ),
                         child: ListTile(
                           leading: Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: selectedIndex == index ? accentColor : backgroundColor,
+                              color: selectedIndex == index
+                                  ? accentColor
+                                  : backgroundColor,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Icon(
                               navItems[index].icon,
-                              color: selectedIndex == index ? Colors.white : Colors.grey[700],
+                              color: selectedIndex == index
+                                  ? Colors.white
+                                  : Colors.grey[700],
                               size: 20,
                             ),
                           ),
                           title: Text(
                             navItems[index].title,
                             style: TextStyle(
-                              fontWeight: selectedIndex == index ? FontWeight.w600 : FontWeight.w500,
-                              color: selectedIndex == index ? accentColor : Colors.grey[700],
+                              fontWeight: selectedIndex == index
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: selectedIndex == index
+                                  ? accentColor
+                                  : Colors.grey[700],
                               fontSize: 15,
                             ),
                           ),
                           selected: selectedIndex == index,
                           onTap: () async {
-                            if (index == 7) { // Déconnexion (index ajusté)
+                            if (index == 7) {
+                              // Déconnexion (index ajusté)
                               try {
                                 // Afficher le dialog de chargement
                                 showDialog(
                                   context: context,
                                   barrierDismissible: false,
-                                  builder: (context) => const Center(child: CircularProgressIndicator()),
+                                  builder: (context) => const Center(
+                                      child: CircularProgressIndicator()),
                                 );
-                                
+
                                 // Déconnexion avec gestion d'erreur Firebase
                                 try {
                                   await _authService.signOut();
                                 } catch (firebaseError) {
-                                  print('Erreur Firebase lors de la déconnexion: $firebaseError');
+                                  print(
+                                      'Erreur Firebase lors de la déconnexion: $firebaseError');
                                   // Continuer même en cas d'erreur Firebase
                                 }
-                                
+
                                 if (mounted) {
                                   // Fermer le dialog
                                   Navigator.of(context).pop();
-                                  
+
                                   // Nettoyer la navigation et rediriger
-                                  Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                  Navigator.of(context).pushNamedAndRemoveUntil(
+                                      '/login', (route) => false);
                                 }
                               } catch (e) {
                                 // Gestion d'erreur supplémentaire
                                 if (mounted) {
-                                  Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                                  Navigator.of(context).pushNamedAndRemoveUntil(
+                                      '/login', (route) => false);
                                 }
                               }
                             } else {
@@ -630,7 +760,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                 ),
                 // Bouton pour les horaires PME
                 Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  margin:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(12),
                     color: Colors.transparent,
@@ -661,7 +792,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (context) => BusinessHoursView(companyId: widget.selectedCompanyId),
+                          builder: (context) => BusinessHoursView(
+                              companyId: widget.selectedCompanyId),
                         ),
                       );
                     },
@@ -696,12 +828,14 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                   clientId: _authService.currentUser?.uid ?? '',
                 ),
                 _ModernBookingPage(
-                  key: ValueKey(selectedIndex == 2 ? DateTime.now().millisecondsSinceEpoch : 'other'),
+                  key: ValueKey(selectedIndex == 2
+                      ? DateTime.now().millisecondsSinceEpoch
+                      : 'other'),
                   selectedCompanyId: widget.selectedCompanyId,
                   selectedCompanyName: widget.selectedCompanyName,
                 ),
-                _ModernServicesPage(services: services),
-                _ModernEmployeesPage(employees: employees),
+                _ModernServicesPage(services: _searchScope == 'employees' ? services : _visibleServices()),
+                _ModernEmployeesPage(employees: _searchScope == 'services' ? employees : _visibleEmployees()),
                 _ModernProfilePage(
                   clientName: clientName,
                   clientEmail: clientEmail,
@@ -915,7 +1049,11 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
 
   void showEditAppointmentDialog(AppointmentModel appointment) {
     DateTime? newDate = appointment.dateTime;
-    TimeOfDay? newTime = appointment.dateTime != null ? TimeOfDay(hour: appointment.dateTime!.hour, minute: appointment.dateTime!.minute) : null;
+    TimeOfDay? newTime = appointment.dateTime != null
+        ? TimeOfDay(
+            hour: appointment.dateTime!.hour,
+            minute: appointment.dateTime!.minute)
+        : null;
     String? newNotes = appointment.notes;
     final notesController = TextEditingController(text: newNotes ?? '');
     final oldDateTime = appointment.dateTime;
@@ -924,14 +1062,18 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: Text('Modifier le rendez-vous', style: GoogleFonts.poppins(fontWeight: FontWeight.bold, color: primaryColor)),
+          title: Text('Modifier le rendez-vous',
+              style: GoogleFonts.poppins(
+                  fontWeight: FontWeight.bold, color: primaryColor)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 ListTile(
                   leading: Icon(Icons.calendar_today),
-                  title: Text(newDate != null ? DateFormat('dd/MM/yyyy').format(newDate!) : 'Sélectionner une date'),
+                  title: Text(newDate != null
+                      ? DateFormat('dd/MM/yyyy').format(newDate!)
+                      : 'Sélectionner une date'),
                   onTap: () async {
                     final picked = await showDatePicker(
                       context: context,
@@ -944,7 +1086,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                 ),
                 ListTile(
                   leading: Icon(Icons.access_time),
-                  title: Text(newTime != null ? newTime!.format(context) : 'Sélectionner une heure'),
+                  title: Text(newTime != null
+                      ? newTime!.format(context)
+                      : 'Sélectionner une heure'),
                   onTap: () async {
                     final picked = await showTimePicker(
                       context: context,
@@ -973,11 +1117,14 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
               onPressed: () async {
                 if (newDate == null || newTime == null) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Veuillez sélectionner la date et l\'heure.')),
+                    SnackBar(
+                        content:
+                            Text('Veuillez sélectionner la date et l\'heure.')),
                   );
                   return;
                 }
-                final updatedDateTime = DateTime(newDate!.year, newDate!.month, newDate!.day, newTime!.hour, newTime!.minute);
+                final updatedDateTime = DateTime(newDate!.year, newDate!.month,
+                    newDate!.day, newTime!.hour, newTime!.minute);
                 final updatedAppointment = AppointmentModel(
                   id: appointment.id,
                   userId: appointment.userId,
@@ -990,17 +1137,26 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
                   notes: notesController.text,
                 );
                 try {
-                  final firebaseInitializer = FirebaseInitializer();
-                  await firebaseInitializer.updateAppointmentWithLogic(updatedAppointment, oldDateTime: oldDateTime);
+                  await FirebaseFirestore.instance
+                      .collection('companies')
+                      .doc(widget.selectedCompanyId)
+                      .collection('appointments')
+                      .doc(updatedAppointment.id)
+                      .update(updatedAppointment.toMap());
                   notesController.dispose();
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Rendez-vous modifié avec succès !'), backgroundColor: Colors.green),
+                    SnackBar(
+                        content: Text('Rendez-vous modifié avec succès !'),
+                        backgroundColor: Colors.green),
                   );
                   loadMyAppointments();
                 } catch (e) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Erreur lors de la modification : ' + e.toString()), backgroundColor: Colors.red),
+                    SnackBar(
+                        content: Text(
+                            'Erreur lors de la modification : ' + e.toString()),
+                        backgroundColor: Colors.red),
                   );
                 }
               },
@@ -1038,15 +1194,24 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
             onPressed: () async {
               Navigator.pop(context);
               try {
-                final firebaseInitializer = FirebaseInitializer();
-                await firebaseInitializer.deleteAppointment(appointment.id);
+                await FirebaseFirestore.instance
+                    .collection('companies')
+                    .doc(widget.selectedCompanyId)
+                    .collection('appointments')
+                    .doc(appointment.id)
+                    .delete();
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Rendez-vous annulé'), backgroundColor: Colors.red),
+                  const SnackBar(
+                      content: Text('Rendez-vous annulé'),
+                      backgroundColor: Colors.red),
                 );
                 _loadMyAppointments();
               } catch (e) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Erreur lors de l\'annulation : ' + e.toString()), backgroundColor: Colors.red),
+                  SnackBar(
+                      content: Text(
+                          'Erreur lors de l\'annulation : ' + e.toString()),
+                      backgroundColor: Colors.red),
                 );
               }
             },
@@ -1116,8 +1281,6 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> with TickerProvider
     final total = t.hour * 60 + t.minute + minutes;
     return TimeOfDay(hour: total ~/ 60, minute: total % 60);
   }
-
-
 }
 
 class _NavigationItem {
@@ -1250,14 +1413,16 @@ class _ModernClientDashboardHome extends StatelessWidget {
                               offset: const Offset(0, 4),
                             ),
                           ],
-                          border: Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
+                          border: Border.all(
+                              color: Color(0xFF2196F3).withOpacity(0.08)),
                         ),
                         child: Row(
                           children: [
                             CircleAvatar(
                               radius: 32,
                               backgroundColor: Colors.white,
-                              child: Icon(Icons.person, color: const Color(0xFF2196F3), size: 32),
+                              child: Icon(Icons.person,
+                                  color: const Color(0xFF2196F3), size: 32),
                             ),
                             const SizedBox(width: 18),
                             Expanded(
@@ -1267,7 +1432,7 @@ class _ModernClientDashboardHome extends StatelessWidget {
                                   Text(
                                     'Bonjour, $clientName !',
                                     style: GoogleFonts.poppins(
-                                      color:Colors.white,
+                                      color: Colors.white,
                                       fontSize: 28,
                                       fontWeight: FontWeight.bold,
                                     ),
@@ -1315,11 +1480,17 @@ class _ModernClientDashboardHome extends StatelessWidget {
                           if (isLoading)
                             Row(
                               children: [
-                                Expanded(child: _ShimmerLoading(width: double.infinity, height: 100)),
+                                Expanded(
+                                    child: _ShimmerLoading(
+                                        width: double.infinity, height: 100)),
                                 const SizedBox(width: 12),
-                                Expanded(child: _ShimmerLoading(width: double.infinity, height: 100)),
+                                Expanded(
+                                    child: _ShimmerLoading(
+                                        width: double.infinity, height: 100)),
                                 const SizedBox(width: 12),
-                                Expanded(child: _ShimmerLoading(width: double.infinity, height: 100)),
+                                Expanded(
+                                    child: _ShimmerLoading(
+                                        width: double.infinity, height: 100)),
                               ],
                             )
                           else
@@ -1329,8 +1500,12 @@ class _ModernClientDashboardHome extends StatelessWidget {
                                   child: _ModernStatCard(
                                     icon: Icons.calendar_today,
                                     label: 'RDV à venir',
-                                    value: myAppointments.where((app) => 
-                                      app.dateTime != null && app.dateTime!.isAfter(DateTime.now())).length,
+                                    value: myAppointments
+                                        .where((app) =>
+                                            app.dateTime != null &&
+                                            app.dateTime!
+                                                .isAfter(DateTime.now()))
+                                        .length,
                                     color: primaryColor,
                                   ),
                                 ),
@@ -1348,8 +1523,12 @@ class _ModernClientDashboardHome extends StatelessWidget {
                                   child: _ModernStatCard(
                                     icon: Icons.history,
                                     label: 'RDV passés',
-                                    value: myAppointments.where((app) => 
-                                      app.dateTime != null && app.dateTime!.isBefore(DateTime.now())).length,
+                                    value: myAppointments
+                                        .where((app) =>
+                                            app.dateTime != null &&
+                                            app.dateTime!
+                                                .isBefore(DateTime.now()))
+                                        .length,
                                     color: warningColor,
                                   ),
                                 ),
@@ -1387,17 +1566,29 @@ class _ModernClientDashboardHome extends StatelessWidget {
                               children: [
                                 Row(
                                   children: [
-                                    Expanded(child: _ShimmerLoading(width: double.infinity, height: 120)),
+                                    Expanded(
+                                        child: _ShimmerLoading(
+                                            width: double.infinity,
+                                            height: 120)),
                                     const SizedBox(width: 12),
-                                    Expanded(child: _ShimmerLoading(width: double.infinity, height: 120)),
+                                    Expanded(
+                                        child: _ShimmerLoading(
+                                            width: double.infinity,
+                                            height: 120)),
                                   ],
                                 ),
                                 const SizedBox(height: 16),
                                 Row(
                                   children: [
-                                    Expanded(child: _ShimmerLoading(width: double.infinity, height: 120)),
+                                    Expanded(
+                                        child: _ShimmerLoading(
+                                            width: double.infinity,
+                                            height: 120)),
                                     const SizedBox(width: 12),
-                                    Expanded(child: _ShimmerLoading(width: double.infinity, height: 120)),
+                                    Expanded(
+                                        child: _ShimmerLoading(
+                                            width: double.infinity,
+                                            height: 120)),
                                   ],
                                 ),
                               ],
@@ -1414,7 +1605,8 @@ class _ModernClientDashboardHome extends StatelessWidget {
                                         subtitle: 'Réserver un créneau',
                                         color: primaryColor,
                                         onTap: () {
-                                          onNavigate(2); // Naviguer vers la page de réservation
+                                          onNavigate(
+                                              2); // Naviguer vers la page de réservation
                                         },
                                       ),
                                     ),
@@ -1426,7 +1618,8 @@ class _ModernClientDashboardHome extends StatelessWidget {
                                         subtitle: 'Voir mes rendez-vous',
                                         color: accentColor,
                                         onTap: () {
-                                          onNavigate(1); // Naviguer vers les rendez-vous
+                                          onNavigate(
+                                              1); // Naviguer vers les rendez-vous
                                         },
                                       ),
                                     ),
@@ -1442,7 +1635,8 @@ class _ModernClientDashboardHome extends StatelessWidget {
                                         subtitle: 'Voir nos services',
                                         color: warningColor,
                                         onTap: () {
-                                          onNavigate(3); // Naviguer vers la page des services
+                                          onNavigate(
+                                              3); // Naviguer vers la page des services
                                         },
                                       ),
                                     ),
@@ -1454,7 +1648,8 @@ class _ModernClientDashboardHome extends StatelessWidget {
                                         subtitle: 'Connaître l\'équipe',
                                         color: primaryColor,
                                         onTap: () {
-                                          onNavigate(4); // Naviguer vers la page des employés
+                                          onNavigate(
+                                              4); // Naviguer vers la page des employés
                                         },
                                       ),
                                     ),
@@ -1599,9 +1794,9 @@ class _ModernActionCardState extends State<_ModernActionCard>
 class _ModernBookingPage extends StatefulWidget {
   final String? selectedCompanyId;
   final String? selectedCompanyName;
-  
+
   const _ModernBookingPage({
-    Key? key, 
+    Key? key,
     this.selectedCompanyId,
     this.selectedCompanyName,
   }) : super(key: key);
@@ -1616,7 +1811,7 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
   DateTime? selectedDate;
   TimeOfDay? selectedTime;
   String? selectedNotes;
-  
+
   List<ServiceModel> services = [];
   List<UserModel> employees = [];
   bool isLoading = true;
@@ -1624,7 +1819,7 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
   // Ajout pour la gestion des créneaux disponibles
   List<TimeOfDay> availableTimes = [];
   bool isLoadingAvailabilities = false;
-  
+
   // Variables pour les disponibilités
   List<Map<String, dynamic>> availableSlots = [];
   String? selectedAvailabilityId;
@@ -1638,7 +1833,8 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
   Future<void> _loadData() async {
     try {
       // Charger directement les données de la PME connectée
-      if (widget.selectedCompanyId != null && widget.selectedCompanyId!.isNotEmpty) {
+      if (widget.selectedCompanyId != null &&
+          widget.selectedCompanyId!.isNotEmpty) {
         await _loadCompanyData(widget.selectedCompanyId!);
       } else {
         setState(() {
@@ -1662,8 +1858,10 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
           .doc(companyId)
           .collection('services')
           .get();
-      final servicesList = servicesSnapshot.docs.map((doc) => ServiceModel.fromMap(doc.data(), doc.id)).toList();
-      
+      final servicesList = servicesSnapshot.docs
+          .map((doc) => ServiceModel.fromMap(doc.data(), doc.id))
+          .toList();
+
       // Charger les employés de la PME connectée
       final employeesSnapshot = await FirebaseFirestore.instance
           .collection('companies')
@@ -1671,8 +1869,10 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
           .collection('users')
           .where('role', isEqualTo: 'employee')
           .get();
-      final employeesList = employeesSnapshot.docs.map((doc) => UserModel.fromMap(doc.data(), doc.id)).toList();
-      
+      final employeesList = employeesSnapshot.docs
+          .map((doc) => UserModel.fromMap(doc.data(), doc.id))
+          .toList();
+
       if (!mounted) return;
       setState(() {
         services = servicesList;
@@ -1711,7 +1911,7 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
             ),
           ),
           const SizedBox(height: 24),
-          
+
           // En-tête de la PME connectée
           Container(
             padding: const EdgeInsets.all(20),
@@ -1767,9 +1967,9 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
               ],
             ),
           ),
-          
+
           const SizedBox(height: 24),
-          
+
           // Affichage des champs de prise de rendez-vous
           // Indicateur de chargement
           if (isLoading) ...[
@@ -1789,7 +1989,8 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
-                prefixIcon: Icon(Icons.design_services, color: const Color(0xFF4CAF50)),
+                prefixIcon:
+                    Icon(Icons.design_services, color: const Color(0xFF4CAF50)),
               ),
               value: selectedService,
               items: services.map((service) {
@@ -1838,13 +2039,15 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
                   ),
                 );
               }).toList(),
-              onChanged: selectedService == null ? null : (value) {
-                setState(() {
-                  selectedEmployee = value;
-                  selectedTime = null;
-                });
-                fetchAvailableTimes();
-              },
+              onChanged: selectedService == null
+                  ? null
+                  : (value) {
+                      setState(() {
+                        selectedEmployee = value;
+                        selectedTime = null;
+                      });
+                      fetchAvailableTimes();
+                    },
               isExpanded: true,
             ),
             const SizedBox(height: 16),
@@ -1852,73 +2055,88 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
             AbsorbPointer(
               absorbing: selectedService == null || selectedEmployee == null,
               child: InkWell(
-                onTap: selectedService == null || selectedEmployee == null ? null : () async {
-                  if (selectedEmployee == null || selectedEmployee!.id.isEmpty || selectedEmployee!.id.length < 20) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Aucun employé sélectionné ou identifiant Firestore invalide.')),
-                    );
-                    return;
-                  }
-          
-                  final today = DateTime.now();
-                  final lastDay = today.add(Duration(days: 30));
-                  final availSnapshot = await FirebaseFirestore.instance
-                    .collection('companies')
-                    .doc(widget.selectedCompanyId)
-                    .collection('users')
-                    .doc(selectedEmployee!.id)
-                    .collection('availabilities')
-                    .get();
-                  final Set<String> availableDates = {};
-                  for (var doc in availSnapshot.docs) {
-                    final data = doc.data();
-                    final date = data['date'];
-                    if (date == null) continue;
-                    
-                    // Vérifier si c'est un string au format yyyy-MM-dd
-                    if (date is String && RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
-                      availableDates.add(date);
-                    }
-                  }
-                  if (availableDates.isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Aucune date disponible ou créneaux mal formés pour cet employé.')),
-                    );
-                    return;
-                  }
-                  // Trouver la première date disponible après aujourd'hui
-                  DateTime initialDate = today;
-                  while (!availableDates.contains(DateFormat('yyyy-MM-dd').format(initialDate)) && 
-                        initialDate.isBefore(lastDay)) {
-                    initialDate = initialDate.add(const Duration(days: 1));
-                  }
-                  
-                  // Si aucune date valide n'est trouvée, afficher un message
-                  if (!availableDates.contains(DateFormat('yyyy-MM-dd').format(initialDate))) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Aucune date disponible dans la période sélectionnée.')),
-                    );
-                    return;
-                  }
+                onTap: selectedService == null || selectedEmployee == null
+                    ? null
+                    : () async {
+                        if (selectedEmployee == null ||
+                            selectedEmployee!.id.isEmpty ||
+                            selectedEmployee!.id.length < 20) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Aucun employé sélectionné ou identifiant Firestore invalide.')),
+                          );
+                          return;
+                        }
 
-                  final date = await showDatePicker(
-                    context: context,
-                    initialDate: initialDate,
-                    firstDate: today,
-                    lastDate: lastDay,
-                    selectableDayPredicate: (date) {
-                      final dateStr = DateFormat('yyyy-MM-dd').format(date);
-                      return availableDates.contains(dateStr);
-                    },
-                  );
-                  if (date != null) {
-                    setState(() {
-                      selectedDate = date;
-                      selectedTime = null;
-                    });
-                    fetchAvailableTimes();
-                  }
-                },
+                        final today = DateTime.now();
+                        final lastDay = today.add(Duration(days: 30));
+                        final availSnapshot = await FirebaseFirestore.instance
+                            .collection('companies')
+                            .doc(widget.selectedCompanyId)
+                            .collection('users')
+                            .doc(selectedEmployee!.id)
+                            .collection('availabilities')
+                            .get();
+                        final Set<String> availableDates = {};
+                        for (var doc in availSnapshot.docs) {
+                          final data = doc.data();
+                          final date = data['date'];
+                          if (date == null) continue;
+
+                          // Vérifier si c'est un string au format yyyy-MM-dd
+                          if (date is String &&
+                              RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+                            availableDates.add(date);
+                          }
+                        }
+                        if (availableDates.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Aucune date disponible ou créneaux mal formés pour cet employé.')),
+                          );
+                          return;
+                        }
+                        // Trouver la première date disponible après aujourd'hui
+                        DateTime initialDate = today;
+                        while (!availableDates.contains(
+                                DateFormat('yyyy-MM-dd').format(initialDate)) &&
+                            initialDate.isBefore(lastDay)) {
+                          initialDate =
+                              initialDate.add(const Duration(days: 1));
+                        }
+
+                        // Si aucune date valide n'est trouvée, afficher un message
+                        if (!availableDates.contains(
+                            DateFormat('yyyy-MM-dd').format(initialDate))) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Aucune date disponible dans la période sélectionnée.')),
+                          );
+                          return;
+                        }
+
+                        final date = await showDatePicker(
+                          context: context,
+                          initialDate: initialDate,
+                          firstDate: today,
+                          lastDate: lastDay,
+                          selectableDayPredicate: (date) {
+                            final dateStr =
+                                DateFormat('yyyy-MM-dd').format(date);
+                            return availableDates.contains(dateStr);
+                          },
+                        );
+                        if (date != null) {
+                          setState(() {
+                            selectedDate = date;
+                            selectedTime = null;
+                          });
+                          fetchAvailableTimes();
+                        }
+                      },
                 child: Container(
                   padding: EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -1927,10 +2145,11 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.calendar_today, color: const Color(0xFF4CAF50)),
+                      Icon(Icons.calendar_today,
+                          color: const Color(0xFF4CAF50)),
                       SizedBox(width: 12),
                       Text(
-                        selectedDate != null 
+                        selectedDate != null
                             ? DateFormat('dd/MM/yyyy').format(selectedDate!)
                             : 'Sélectionner une date',
                         style: GoogleFonts.poppins(),
@@ -1949,39 +2168,49 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
               )
             else if (selectedEmployee != null && selectedDate != null)
               availableTimes.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8.0),
-                    child: Text('Aucun créneau disponible pour ce jour.', style: GoogleFonts.poppins(color: Colors.red)),
-                  )
-                : DropdownButtonFormField<TimeOfDay>(
-                    decoration: InputDecoration(
-                      labelText: 'Heure du rendez-vous',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8.0),
+                      child: Text('Aucun créneau disponible pour ce jour.',
+                          style: GoogleFonts.poppins(color: Colors.red)),
+                    )
+                  : DropdownButtonFormField<TimeOfDay>(
+                      decoration: InputDecoration(
+                        labelText: 'Heure du rendez-vous',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        prefixIcon: Icon(Icons.access_time,
+                            color: const Color(0xFF4CAF50)),
                       ),
-                      prefixIcon: Icon(Icons.access_time, color: const Color(0xFF4CAF50)),
+                      value: selectedTime,
+                      items: availableTimes
+                          .map((t) => DropdownMenuItem(
+                                value: t,
+                                child: Text(t.format(context)),
+                              ))
+                          .toList(),
+                      onChanged: selectedService != null &&
+                              selectedEmployee != null &&
+                              selectedDate != null
+                          ? (t) {
+                              setState(() {
+                                selectedTime = t;
+                                // Récupérer l'ID de disponibilité correspondant
+                                if (t != null) {
+                                  final timeStr =
+                                      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+                                  final slot = availableSlots.firstWhere(
+                                    (slot) => slot['time'] == timeStr,
+                                    orElse: () => <String, dynamic>{},
+                                  );
+                                  selectedAvailabilityId =
+                                      slot['availabilityId'] as String?;
+                                }
+                              });
+                            }
+                          : null,
+                      isExpanded: true,
                     ),
-                    value: selectedTime,
-                    items: availableTimes.map((t) => DropdownMenuItem(
-                      value: t,
-                      child: Text(t.format(context)),
-                    )).toList(),
-                    onChanged: selectedService != null && selectedEmployee != null && selectedDate != null ? (t) {
-                      setState(() { 
-                        selectedTime = t;
-                        // Récupérer l'ID de disponibilité correspondant
-                        if (t != null) {
-                          final timeStr = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-                          final slot = availableSlots.firstWhere(
-                            (slot) => slot['time'] == timeStr,
-                            orElse: () => <String, dynamic>{},
-                          );
-                          selectedAvailabilityId = slot['availabilityId'] as String?;
-                        }
-                      });
-                    } : null,
-                    isExpanded: true,
-                  ),
             const SizedBox(height: 16),
             // Notes
             TextField(
@@ -2002,8 +2231,10 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: selectedService != null && selectedEmployee != null && 
-                          selectedDate != null && selectedTime != null
+                onPressed: selectedService != null &&
+                        selectedEmployee != null &&
+                        selectedDate != null &&
+                        selectedTime != null
                     ? () => createAppointment(context)
                     : null,
                 style: ElevatedButton.styleFrom(
@@ -2014,7 +2245,8 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                 ),
-                child: Text('Confirmer le rendez-vous', style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
+                child: Text('Confirmer le rendez-vous',
+                    style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
               ),
             ),
           ],
@@ -2030,19 +2262,21 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
   }
 
   Future<void> fetchAvailableTimes() async {
-    setState(() { 
-      isLoadingAvailabilities = true; 
-      availableTimes = []; 
+    setState(() {
+      isLoadingAvailabilities = true;
+      availableTimes = [];
       availableSlots = [];
       selectedAvailabilityId = null;
     });
-    
+
     if (selectedEmployee == null || selectedDate == null) {
       if (!mounted) return;
-      setState(() { isLoadingAvailabilities = false; });
+      setState(() {
+        isLoadingAvailabilities = false;
+      });
       return;
     }
-    
+
     try {
       final availabilityService = AvailabilityService();
       final result = await availabilityService.getAvailableSlots(
@@ -2050,10 +2284,11 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         selectedEmployee!.id,
         selectedDate!,
       );
-      
+
       final slots = result['slots'] as List<String>;
-      final availabilities = result['availabilities'] as List<Map<String, dynamic>>;
-      
+      final availabilities =
+          result['availabilities'] as List<Map<String, dynamic>>;
+
       if (slots.isEmpty) {
         if (!mounted) return;
         setState(() {
@@ -2063,12 +2298,12 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         });
         return;
       }
-      
+
       // Convertir les créneaux en TimeOfDay et stocker les informations
       // Utiliser un Set pour éviter les doublons
       final Set<TimeOfDay> uniqueTimes = {};
       final List<Map<String, dynamic>> slotsWithInfo = [];
-      
+
       for (final timeSlot in slots) {
         final timeParts = timeSlot.split(':');
         if (timeParts.length == 2) {
@@ -2076,20 +2311,21 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
           final minute = int.tryParse(timeParts[1]);
           if (hour != null && minute != null) {
             final timeOfDay = TimeOfDay(hour: hour, minute: minute);
-            
+
             // Vérifier que le créneau n'est pas déjà ajouté
             if (!uniqueTimes.contains(timeOfDay)) {
               uniqueTimes.add(timeOfDay);
-              
+
               // Trouver l'ID de disponibilité correspondant à ce créneau
               String? availabilityId;
               for (final availability in availabilities) {
                 // Gérer le cas où timeSlots peut être une chaîne JSON ou une liste
                 List<String> timeSlots = [];
                 final timeSlotsData = availability['timeSlots'];
-                
+
                 if (timeSlotsData is List) {
-                  timeSlots = timeSlotsData.map((slot) => slot.toString()).toList();
+                  timeSlots =
+                      timeSlotsData.map((slot) => slot.toString()).toList();
                 } else if (timeSlotsData is String) {
                   try {
                     // Essayer de parser la chaîne JSON
@@ -2101,26 +2337,27 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
                     timeSlots = [timeSlotsData];
                   }
                 }
-                
+
                 if (timeSlots.contains(timeSlot)) {
                   availabilityId = availability['id'] as String;
                   break;
                 }
               }
-            
-            // Créer un map avec les informations du créneau
-            slotsWithInfo.add({
-              'time': timeSlot,
+
+              // Créer un map avec les informations du créneau
+              slotsWithInfo.add({
+                'time': timeSlot,
                 'availabilityId': availabilityId ?? '',
-            });
+              });
             }
           }
         }
       }
-      
+
       // Convertir le Set en List et trier
-      final times = uniqueTimes.toList()..sort((a, b) => a.hour.compareTo(b.hour));
-      
+      final times = uniqueTimes.toList()
+        ..sort((a, b) => a.hour.compareTo(b.hour));
+
       if (!mounted) return;
       setState(() {
         availableTimes = times;
@@ -2129,9 +2366,13 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() { isLoadingAvailabilities = false; });
+      setState(() {
+        isLoadingAvailabilities = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur lors de la récupération des créneaux : $e'), backgroundColor: Colors.red),
+        SnackBar(
+            content: Text('Erreur lors de la récupération des créneaux : $e'),
+            backgroundColor: Colors.red),
       );
     }
   }
@@ -2141,24 +2382,33 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Utilisateur non connecté.'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Utilisateur non connecté.'),
+              backgroundColor: Colors.red),
         );
         return;
       }
       if (widget.selectedCompanyId == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Aucune PME sélectionnée.'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Aucune PME sélectionnée.'),
+              backgroundColor: Colors.red),
         );
         return;
       }
-      
-      if (selectedService == null || selectedEmployee == null || selectedDate == null || selectedTime == null) {
+
+      if (selectedService == null ||
+          selectedEmployee == null ||
+          selectedDate == null ||
+          selectedTime == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Veuillez remplir tous les champs.'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Veuillez remplir tous les champs.'),
+              backgroundColor: Colors.red),
         );
         return;
       }
-      
+
       final appointmentDateTime = DateTime(
         selectedDate!.year,
         selectedDate!.month,
@@ -2166,10 +2416,11 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         selectedTime!.hour,
         selectedTime!.minute,
       );
-      
+
       // Générer un ID unique pour le rendez-vous
-      final generatedId = FirebaseFirestore.instance.collection('appointments').doc().id;
-      
+      final generatedId =
+          FirebaseFirestore.instance.collection('appointments').doc().id;
+
       final appointment = AppointmentModel(
         id: generatedId,
         userId: user.uid,
@@ -2181,22 +2432,24 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         statut: 'En attente',
         notes: selectedNotes,
       );
-      
-      // Utiliser FirebaseInitializer qui crée le rendez-vous ET les notifications
+
+      // Utiliser le service FirebaseInitializer qui gère les notifications
       final firebaseInitializer = FirebaseInitializer();
       final appointmentId = await firebaseInitializer.createAppointment(appointment);
       
       if (appointmentId != null) {
-        print(' Rendez-vous créé avec ID: $appointmentId');
+        print('✅ Rendez-vous créé avec notifications: $appointmentId');
+        
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Rendez-vous créé avec succès ! L\'employé a été notifié.'),
+            backgroundColor: const Color(0xFF4CAF50),
+          ),
+        );
+      } else {
+        throw Exception('Erreur lors de la création du rendez-vous');
       }
-      
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Rendez-vous créé avec succès !'),
-          backgroundColor: const Color(0xFF4CAF50),
-        ),
-      );
-      
+
       setState(() {
         selectedService = null;
         selectedEmployee = null;
@@ -2205,10 +2458,9 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         selectedNotes = null;
         availableTimes = [];
       });
-      
+
       // Recharger les rendez-vous pour afficher le nouveau
       // Note: Les rendez-vous seront rechargés lors du retour à l'écran principal
-      
     } catch (e) {
       print('Erreur lors de la création du rendez-vous: $e');
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2299,7 +2551,11 @@ class _ModernProfilePage extends StatelessWidget {
         Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
-              colors: [const Color(0xFF2196F3).withOpacity(0.12), const Color(0xFF1976D2).withOpacity(0.10), Colors.white],
+              colors: [
+                const Color(0xFF2196F3).withOpacity(0.12),
+                const Color(0xFF1976D2).withOpacity(0.10),
+                Colors.white
+              ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -2328,14 +2584,16 @@ class _ModernProfilePage extends StatelessWidget {
                       offset: const Offset(0, 4),
                     ),
                   ],
-                  border: Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
+                  border:
+                      Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
                 ),
                 child: Row(
                   children: [
                     CircleAvatar(
                       radius: 32,
                       backgroundColor: Colors.white.withOpacity(0.18),
-                      child: const Icon(Icons.person_rounded, color: Colors.white, size: 32),
+                      child: const Icon(Icons.person_rounded,
+                          color: Colors.white, size: 32),
                     ),
                     const SizedBox(width: 18),
                     Expanded(
@@ -2385,7 +2643,8 @@ class _ModernProfilePage extends StatelessWidget {
                       offset: const Offset(0, 2),
                     ),
                   ],
-                  border: Border.all(color: Color(0xFF2196F3).withOpacity(0.1), width: 1),
+                  border: Border.all(
+                      color: Color(0xFF2196F3).withOpacity(0.1), width: 1),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(20),
@@ -2393,8 +2652,10 @@ class _ModernProfilePage extends StatelessWidget {
                     children: [
                       CircleAvatar(
                         radius: 50,
-                        backgroundColor: const Color(0xFF2196F3).withOpacity(0.1),
-                        child: Icon(Icons.person_rounded, size: 50, color: const Color(0xFF2196F3)),
+                        backgroundColor:
+                            const Color(0xFF2196F3).withOpacity(0.1),
+                        child: Icon(Icons.person_rounded,
+                            size: 50, color: const Color(0xFF2196F3)),
                       ),
                       const SizedBox(height: 16),
                       Text(
@@ -2420,7 +2681,8 @@ class _ModernProfilePage extends StatelessWidget {
                             color: const Color(0xFF2196F3).withOpacity(0.1),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Icon(Icons.edit_rounded, color: Color(0xFF2196F3)),
+                          child: const Icon(Icons.edit_rounded,
+                              color: Color(0xFF2196F3)),
                         ),
                         title: Text('Modifier le profil'),
                         onTap: () {
@@ -2434,7 +2696,8 @@ class _ModernProfilePage extends StatelessWidget {
                             color: const Color(0xFF2196F3).withOpacity(0.1),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Icon(Icons.security_rounded, color: Color(0xFF2196F3)),
+                          child: const Icon(Icons.security_rounded,
+                              color: Color(0xFF2196F3)),
                         ),
                         title: Text('Changer le mot de passe'),
                         onTap: () {
@@ -2448,43 +2711,49 @@ class _ModernProfilePage extends StatelessWidget {
                             color: Colors.red.withOpacity(0.1),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Icon(Icons.logout_rounded, color: Colors.red),
+                          child: const Icon(Icons.logout_rounded,
+                              color: Colors.red),
                         ),
-                        title: Text('Se déconnecter', style: TextStyle(color: Colors.red)),
+                        title: Text('Se déconnecter',
+                            style: TextStyle(color: Colors.red)),
                         onTap: () async {
                           try {
                             // Afficher le dialog de chargement
                             showDialog(
                               context: context,
                               barrierDismissible: false,
-                              builder: (context) => const Center(child: CircularProgressIndicator()),
+                              builder: (context) => const Center(
+                                  child: CircularProgressIndicator()),
                             );
-                            
+
                             // Déconnexion
                             await authService.signOut();
-                            
+
                             if (Navigator.of(context).mounted) {
                               // Fermer le dialog
                               Navigator.of(context).pop();
-                              
+
                               // Nettoyer la navigation et rediriger
-                              Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                              Navigator.of(context).pushNamedAndRemoveUntil(
+                                  '/login', (route) => false);
                             }
                           } catch (e) {
                             if (Navigator.of(context).mounted) {
                               // Fermer le dialog en cas d'erreur
                               Navigator.of(context).pop();
-                              
+
                               // Afficher l'erreur et rediriger quand même
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text('Erreur lors de la déconnexion: $e'),
+                                  content:
+                                      Text('Erreur lors de la déconnexion: $e'),
                                   backgroundColor: Colors.red,
                                 ),
                               );
-                              
+
                               // Rediriger vers login
-                              Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+                              Navigator.of(context).pushNamedAndRemoveUntil(
+                                  '/login', (route) => false);
                             }
                           }
                         },
@@ -2587,7 +2856,8 @@ class _ModernStatCardState extends State<_ModernStatCard>
                         color: const Color(0xFF2196F3).withOpacity(0.08),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: Icon(widget.icon, size: 20, color: const Color(0xFF2196F3)),
+                      child: Icon(widget.icon,
+                          size: 20, color: const Color(0xFF2196F3)),
                     ),
                     const Spacer(),
                     Transform.scale(
@@ -2646,12 +2916,14 @@ class _ModernServicesPageState extends State<_ModernServicesPage>
       vsync: this,
     );
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut), // Plus rapide
+      CurvedAnimation(
+          parent: _animationController, curve: Curves.easeOut), // Plus rapide
     );
     _slideAnimation = Tween<Offset>(
       begin: const Offset(0, 0.2), // Réduit le déplacement
       end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut)); // Plus rapide
+    ).animate(CurvedAnimation(
+        parent: _animationController, curve: Curves.easeOut)); // Plus rapide
     _animationController.forward();
   }
 
@@ -2678,18 +2950,22 @@ class _ModernServicesPageState extends State<_ModernServicesPage>
           children: [
             Text(
               'Prix: ${service.prix} FCFA',
-              style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w600),
+              style: GoogleFonts.poppins(
+                  fontSize: 16, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
             Text(
               'Durée: ${service.duree} minutes',
-              style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w600),
+              style: GoogleFonts.poppins(
+                  fontSize: 16, fontWeight: FontWeight.w600),
             ),
-            if (service.description != null && service.description!.isNotEmpty) ...[
+            if (service.description != null &&
+                service.description!.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text(
                 'Description:',
-                style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w600),
+                style: GoogleFonts.poppins(
+                    fontSize: 14, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
               Text(
@@ -2727,216 +3003,237 @@ class _ModernServicesPageState extends State<_ModernServicesPage>
       opacity: _fadeAnimation,
       child: SlideTransition(
         position: _slideAnimation,
-        child: Stack(
-          children: [
-            // Fond dégradé
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [const Color(0xFFFF9800).withOpacity(0.12), const Color(0xFFF57C00).withOpacity(0.10), Colors.white],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+        child: Stack(children: [
+          // Fond dégradé
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  const Color(0xFFFF9800).withOpacity(0.12),
+                  const Color(0xFFF57C00).withOpacity(0.10),
+                  Colors.white
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
             ),
-            SingleChildScrollView(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // En-tête modernisé
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(28),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [const Color(0xFFFF9800), const Color(0xFFF57C00)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(18),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFFFF9800).withOpacity(0.10),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
+          ),
+          SingleChildScrollView(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // En-tête modernisé
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(28),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        const Color(0xFFFF9800),
+                        const Color(0xFFF57C00)
+                      ],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                  ],
-                  border: Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
-                ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 32,
-                      backgroundColor: Colors.white.withOpacity(0.18),
-                      child: const Icon(Icons.design_services_rounded, color: Colors.white, size: 32),
-                    ),
-                    const SizedBox(width: 18),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Nos Services',
-                            style: GoogleFonts.poppins(
-                              color: Colors.white,
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Découvrez nos prestations',
-                            style: GoogleFonts.poppins(
-                              color: Colors.white70,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ],
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFFF9800).withOpacity(0.10),
+                        blurRadius: 16,
+                        offset: const Offset(0, 8),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
-              // Liste des services
-              if (widget.services.isEmpty)
-                Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                    ],
+                    border:
+                        Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
+                  ),
+                  child: Row(
                     children: [
-                      Icon(Icons.design_services_outlined, size: 64, color: Colors.grey[400]),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Aucun service disponible',
-                        style: GoogleFonts.poppins(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey[700],
+                      CircleAvatar(
+                        radius: 32,
+                        backgroundColor: Colors.white.withOpacity(0.18),
+                        child: const Icon(Icons.design_services_rounded,
+                            color: Colors.white, size: 32),
+                      ),
+                      const SizedBox(width: 18),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Nos Services',
+                              style: GoogleFonts.poppins(
+                                color: Colors.white,
+                                fontSize: 24,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Découvrez nos prestations',
+                              style: GoogleFonts.poppins(
+                                color: Colors.white70,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                )
-              else
-                Column(
-                  children: widget.services.map((service) {
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFFFF9800).withOpacity(0.15),
-                            blurRadius: 15,
-                            offset: const Offset(0, 6),
-                            spreadRadius: 1,
+                ),
+                const SizedBox(height: 32),
+                // Liste des services
+                if (widget.services.isEmpty)
+                  Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.design_services_outlined,
+                            size: 64, color: Colors.grey[400]),
+                        const SizedBox(height: 16),
+                        Text(
+                          'Aucun service disponible',
+                          style: GoogleFonts.poppins(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey[700],
                           ),
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.05),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                        border: Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(16),
-                        child: InkWell(
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Column(
+                    children: widget.services.map((service) {
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
                           borderRadius: BorderRadius.circular(16),
-                          onTap: () {
-                            // Afficher les détails du service
-                            _showServiceDetails(context, service);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [const Color(0xFFFF9800).withOpacity(0.1), const Color(0xFFFF9800).withOpacity(0.05)],
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFFFF9800).withOpacity(0.15),
+                              blurRadius: 15,
+                              offset: const Offset(0, 6),
+                              spreadRadius: 1,
+                            ),
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.05),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                          border: Border.all(
+                              color: Color(0xFF2196F3).withOpacity(0.08)),
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(16),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () {
+                              // Afficher les détails du service
+                              _showServiceDetails(context, service);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          const Color(0xFFFF9800)
+                                              .withOpacity(0.1),
+                                          const Color(0xFFFF9800)
+                                              .withOpacity(0.05)
+                                        ],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
                                     ),
-                                    borderRadius: BorderRadius.circular(12),
+                                    child: const Icon(
+                                      Icons.design_services_rounded,
+                                      size: 24,
+                                      color: Color(0xFFFF9800),
+                                    ),
                                   ),
-                                  child: const Icon(
-                                    Icons.design_services_rounded,
-                                    size: 24,
-                                    color: Color(0xFFFF9800),
-                                  ),
-                                ),
-                                const SizedBox(width: 16),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        service.nom,
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.grey[700],
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        '${service.prix} FCFA - ${service.duree} min',
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 12,
-                                          color: Colors.grey[700],
-                                        ),
-                                      ),
-                                      if (service.description != null && service.description!.isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.only(top: 4),
-                                          child: Text(
-                                            service.description!,
-                                            style: GoogleFonts.poppins(
-                                              fontSize: 11,
-                                              color: Colors.grey[600],
-                                            ),
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
+                                  const SizedBox(width: 16),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          service.nom,
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.grey[700],
                                           ),
                                         ),
-                                    ],
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFF9800).withOpacity(0.1),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(color: Color(0xFF2196F3).withOpacity(0.3)),
-                                  ),
-                                  child: Text(
-                                    'Voir détails',
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: const Color(0xFFFF9800),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          '${service.prix} FCFA - ${service.duree} min',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 12,
+                                            color: Colors.grey[700],
+                                          ),
+                                        ),
+                                        if (service.description != null &&
+                                            service.description!.isNotEmpty)
+                                          Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 4),
+                                            child: Text(
+                                              service.description!,
+                                              style: GoogleFonts.poppins(
+                                                fontSize: 11,
+                                                color: Colors.grey[600],
+                                              ),
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
-                                ),
-                              ],
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFF9800)
+                                          .withOpacity(0.1),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                          color: Color(0xFF2196F3)
+                                              .withOpacity(0.3)),
+                                    ),
+                                    child: Text(
+                                      'Voir détails',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFFFF9800),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-            ],
-          ),
-            )
-         ]
-        ),
+                      );
+                    }).toList(),
+                  ),
+              ],
+            ),
+          )
+        ]),
       ),
     );
   }
@@ -2966,7 +3263,8 @@ class _ModernEmployeesPage extends StatelessWidget {
           children: [
             Text(
               'Spécialité: ${employee.specialite ?? 'Expert'}',
-              style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w600),
+              style: GoogleFonts.poppins(
+                  fontSize: 16, fontWeight: FontWeight.w600),
             ),
             if (employee.email != null) ...[
               const SizedBox(height: 16),
@@ -2975,25 +3273,22 @@ class _ModernEmployeesPage extends StatelessWidget {
                 style: GoogleFonts.poppins(fontSize: 14),
               ),
             ],
-
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: Text('Fermer'),
+            child: const Text('Fermer'),
           ),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(context);
-              // Navigation vers la page de réservation
-              Navigator.of(context).pushNamed('/client', arguments: 2);
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF9C27B0),
               foregroundColor: Colors.white,
             ),
-            child: Text('Réserver avec cet expert'),
+            child: const Text('Réserver avec cet expert'),
           ),
         ],
       ),
@@ -3008,7 +3303,11 @@ class _ModernEmployeesPage extends StatelessWidget {
         Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
-              colors: [const Color(0xFF9C27B0).withOpacity(0.12), const Color(0xFF7B1FA2).withOpacity(0.10), Colors.white],
+              colors: [
+                const Color(0xFF9C27B0).withOpacity(0.12),
+                const Color(0xFF7B1FA2).withOpacity(0.10),
+                Colors.white
+              ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -3037,14 +3336,16 @@ class _ModernEmployeesPage extends StatelessWidget {
                       offset: const Offset(0, 8),
                     ),
                   ],
-                  border: Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
+                  border:
+                      Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
                 ),
                 child: Row(
                   children: [
                     CircleAvatar(
                       radius: 32,
                       backgroundColor: Colors.white.withOpacity(0.18),
-                      child: const Icon(Icons.people_rounded, color: Colors.white, size: 32),
+                      child: const Icon(Icons.people_rounded,
+                          color: Colors.white, size: 32),
                     ),
                     const SizedBox(width: 18),
                     Expanded(
@@ -3081,7 +3382,8 @@ class _ModernEmployeesPage extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.people_outline, size: 64, color: Colors.grey[400]),
+                      Icon(Icons.people_outline,
+                          size: 64, color: Colors.grey[400]),
                       const SizedBox(height: 16),
                       Text(
                         'Aucun expert disponible',
@@ -3115,7 +3417,8 @@ class _ModernEmployeesPage extends StatelessWidget {
                             offset: const Offset(0, 2),
                           ),
                         ],
-                        border: Border.all(color: Color(0xFF2196F3).withOpacity(0.08)),
+                        border: Border.all(
+                            color: Color(0xFF2196F3).withOpacity(0.08)),
                       ),
                       child: Material(
                         color: Colors.transparent,
@@ -3132,7 +3435,8 @@ class _ModernEmployeesPage extends StatelessWidget {
                               children: [
                                 CircleAvatar(
                                   radius: 30,
-                                  backgroundColor: const Color(0xFF9C27B0).withOpacity(0.1),
+                                  backgroundColor:
+                                      const Color(0xFF9C27B0).withOpacity(0.1),
                                   child: Text(
                                     employee.nom.substring(0, 1).toUpperCase(),
                                     style: GoogleFonts.poppins(
@@ -3145,7 +3449,8 @@ class _ModernEmployeesPage extends StatelessWidget {
                                 const SizedBox(width: 16),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         employee.nom,
@@ -3165,7 +3470,8 @@ class _ModernEmployeesPage extends StatelessWidget {
                                       ),
                                       if (employee.email != null)
                                         Padding(
-                                          padding: const EdgeInsets.only(top: 4),
+                                          padding:
+                                              const EdgeInsets.only(top: 4),
                                           child: Text(
                                             employee.email!,
                                             style: GoogleFonts.poppins(
@@ -3180,11 +3486,15 @@ class _ModernEmployeesPage extends StatelessWidget {
                                   ),
                                 ),
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 6),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF9C27B0).withOpacity(0.1),
+                                    color: const Color(0xFF9C27B0)
+                                        .withOpacity(0.1),
                                     borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(color: Color(0xFF2196F3).withOpacity(0.3)),
+                                    border: Border.all(
+                                        color:
+                                            Color(0xFF2196F3).withOpacity(0.3)),
                                   ),
                                   child: Text(
                                     'Voir détails',
@@ -3208,5 +3518,18 @@ class _ModernEmployeesPage extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+class _SearchChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onSelected;
+  const _SearchChip({required this.label, required this.selected, required this.onSelected});
+
+  @override
+  Widget build(BuildContext context) {
+    // supprimé: composant de chip de recherche non utilisé
+    return const SizedBox.shrink();
   }
 }

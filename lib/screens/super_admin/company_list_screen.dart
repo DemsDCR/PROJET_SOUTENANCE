@@ -359,11 +359,66 @@ class _CompanyListScreenState extends State<CompanyListScreen> with TickerProvid
                 ),
               ),
               
-              // Flèche de navigation
+              Row(
+                children: [
+                  if (company.status == 'pending')
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        try {
+                          await CompanyService().updateCompanyStatus(company.id, 'active');
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('PME approuvée')),
+                            );
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Erreur: $e')),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.check_circle, size: 18),
+                      label: const Text('Approuver'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: successColor,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  if (company.status == 'pending' || company.status == 'active')
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        try {
+                          await CompanyService().updateCompanyStatus(company.id, 'suspended');
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('PME suspendue')),
+                            );
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Erreur: $e')),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.block, size: 18),
+                      label: const Text('Suspendre'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  const SizedBox(width: 8),
               Icon(
                 Icons.arrow_forward_ios,
                 color: Colors.grey[400],
                 size: 20,
+                  ),
+                ],
               ),
             ],
           ),
@@ -382,6 +437,11 @@ class _CompanyListScreenState extends State<CompanyListScreen> with TickerProvid
         chipColor = successColor;
         icon = Icons.check_circle;
         label = 'Active';
+        break;
+      case 'pending':
+        chipColor = Colors.orange;
+        icon = Icons.hourglass_top_rounded;
+        label = 'En attente';
         break;
       case 'suspended':
         chipColor = warningColor;

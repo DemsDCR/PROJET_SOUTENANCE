@@ -1,40 +1,40 @@
 # Rendez-vous - Application de Gestion Multi-PME
 
-## 🎯 Description
+##  Description
 Application Flutter moderne pour la gestion de rendez-vous dans le contexte multi-entreprises sénégalaises.
 
-## 🚀 Fonctionnalités
+##  Fonctionnalités
 
-### 👨‍💼 **Admin**
+###  **Admin**
 - Dashboard avec statistiques
 - Gestion des employés et services
 - Configuration des horaires
 
-### 👤 **Client**
+###  **Client**
 - Prise de rendez-vous intuitive
 - Consultation des services
 - Gestion des rendez-vous
 
-### 👷 **Employé**
+###  **Employé**
 - Dashboard avec planning
 - Gestion des disponibilités
 
-### 🔐 **Super-Admin**
+###  **Super-Admin**
 - Gestion multi-entreprises
 - Rapports consolidés
 
-## 🛠️ **Installation**
+##  **Installatiorn**
 
 ```bash
 flutter pub get
 flutter run
 ```
 
-## 🔥 **Technologies**
+##  **Technologies**
 - **Frontend**: Flutter
 - **Backend**: Firebase (Auth + Firestore)
 - **Design**: Material 3
 - **Notifications**: FCM
 
-## 📱 **Plateformes**
+##  **Plateformes**
 - Android, iOS, Web, Desktop

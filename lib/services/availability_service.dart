@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart';
 import '../models/availability_model.dart';
 import '../models/appointment_model.dart';
+import 'notification_service.dart';
 
 /// Service pour gérer les disponibilités et les rendez-vous
 /// Implémente l'architecture multi-PME avec isolation par companyId
@@ -363,8 +365,12 @@ class AvailabilityService {
       print(' Réservation du rendez-vous pour le créneau $timeSlot');
       final companyRef = _firestore.collection('companies').doc(companyId);
 
-      // Créer le rendez-vous
-      await companyRef.collection('appointments').add({
+      // Générer un ID unique pour le rendez-vous
+      final appointmentId = _firestore.collection('appointments').doc().id;
+
+      // Créer le rendez-vous avec un ID fixe
+      await companyRef.collection('appointments').doc(appointmentId).set({
+        'id': appointmentId,
         'clientId': clientId,
         'employeeId': employeeId,
         'serviceId': serviceId,
@@ -377,7 +383,46 @@ class AvailabilityService {
         'createdAt': Timestamp.now(),
       });
 
-      print(' Rendez-vous créé');
+      print(' Rendez-vous créé avec ID: $appointmentId');
+
+      // Créer les notifications pour l'employé
+      try {
+        print('📱 Création des notifications pour l\'employé...');
+        
+        // Récupérer les infos utilisateur et employé
+        final userDoc = await _firestore.collection('users').doc(clientId).get();
+        final employeeDoc = await _firestore.collection('users').doc(employeeId).get();
+        final serviceDoc = await _firestore.collection('services').doc(serviceId).get();
+        
+        final userName = userDoc.data()?['nom'] ?? 'Client';
+        final employeeName = employeeDoc.data()?['nom'] ?? 'Employé';
+        final serviceName = serviceDoc.data()?['nom'] ?? 'Service';
+        
+        // Formater la date pour un affichage plus lisible
+        final dateFormat = DateFormat('dd/MM/yyyy à HH:mm');
+        final dateStr = dateFormat.format(dateTime);
+        
+        // Utiliser le service de notification unifié
+        final notificationService = NotificationService();
+        
+        // Notification pour l'employé
+        print('📱 Notification employé: $employeeId');
+        await notificationService.createAppointmentNotification(
+          userId: employeeId,
+          title: '🆕 Nouveau rendez-vous confirmé',
+          body: 'Vous avez un nouveau rendez-vous confirmé de $userName pour $serviceName le $dateStr',
+          companyId: companyId,
+          serviceName: serviceName,
+          clientId: clientId,
+          appointmentDate: dateStr,
+        );
+        
+        print('✅ Notification employé créée avec succès');
+        
+      } catch (e) {
+        print('❌ Erreur lors de la création des notifications: $e');
+        // Ne pas faire échouer la réservation pour une erreur de notification
+      }
 
       // Supprimer le créneau réservé des disponibilités (nouvelle structure)
       await _firestore.runTransaction((transaction) async {

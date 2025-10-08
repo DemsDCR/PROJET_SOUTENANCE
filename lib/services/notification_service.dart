@@ -1,12 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:http/http.dart' as http;
+import '../fcm_config.dart';
 import '../models/notification_model.dart';
 
 /// Service unifié pour la gestion des notifications
 class NotificationService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseMessaging _messaging = FirebaseMessaging.instance;
 
   /// Enregistrer le token FCM pour un utilisateur
@@ -305,6 +305,42 @@ class NotificationService {
     );
     
     await createNotification(notification);
+  }
+
+  /// Envoyer une notification FCM à un utilisateur (client ou employé)
+  Future<void> sendFcmNotificationToUser(String userId, String title, String body) async {
+    try {
+      final userDoc = await _firestore.collection('users').doc(userId).get();
+      final fcmToken = userDoc.data()?['fcmToken'];
+      if (fcmToken == null || (fcmToken is String && fcmToken.trim().isEmpty)) {
+        print('❗ Token FCM manquant pour l\'utilisateur: $userId');
+        return;
+      }
+
+      final serverKey = fcmServerKey; // Doit être configuré dans fcm_config.dart
+      if (serverKey.isEmpty || serverKey == 'VOTRE_CLE_FCM_ICI') {
+        print('❗ Clé serveur FCM non configurée. Configurez fcmServerKey dans fcm_config.dart.');
+        return;
+      }
+      final url = Uri.parse('https://fcm.googleapis.com/fcm/send');
+
+      print('📲 Envoi FCM → user=$userId token=${(fcmToken as String).substring(0, 16)}… title="$title"');
+      final response = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'key=$serverKey',
+        },
+        body: '{"to":"$fcmToken","notification":{"title":"$title","body":"$body"}}',
+      );
+      if (response.statusCode == 200) {
+        print('✅ FCM envoyé: ${response.statusCode} - ${response.body}');
+      } else {
+        print('❌ FCM échec: ${response.statusCode} - ${response.body}');
+      }
+    } catch (e) {
+      print('❌ Erreur envoi FCM: $e');
+    }
   }
 
   /// Écouter les notifications en temps réel avec gestion d'erreur robuste

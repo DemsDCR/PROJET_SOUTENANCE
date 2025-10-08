@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../models/company_model.dart';
 import '../models/user_model.dart';
 
@@ -53,9 +54,21 @@ class CompanyService {
     try {
       await _firestore.collection('companies').doc(companyId).update({
         'status': status,
+        if (status == 'active') 'approvedAt': FieldValue.serverTimestamp(),
+        if (status == 'active') 'approvedBy': _currentAdminId(),
+        if (status == 'suspended') 'suspendedAt': FieldValue.serverTimestamp(),
+        if (status == 'suspended') 'suspendedBy': _currentAdminId(),
       });
     } catch (e) {
       throw Exception('Erreur lors de la mise à jour du statut: $e');
+    }
+  }
+
+  String? _currentAdminId() {
+    try {
+      return FirebaseAuth.instance.currentUser?.uid;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -160,4 +173,17 @@ class CompanyService {
             .map((doc) => doc.data())
             .toList());
   }
+
+   // Récupérer toutes les entreprises pour tous les utilisateurs (sans connexion)
+Stream<List<CompanyModel>> getAllCompaniesPublic() {
+  return FirebaseFirestore.instance
+      .collection('companies')
+      .where('status', isEqualTo: 'active') // ✅ Ne récupère que les PME approuvées
+      .snapshots()
+      .map((snapshot) {
+        return snapshot.docs
+            .map((doc) => CompanyModel.fromFirestore(doc))
+            .toList();
+      });
+}
 }

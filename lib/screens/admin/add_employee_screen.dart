@@ -1,16 +1,132 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/user_model.dart';
 import '../../services/firestore_service.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-class AddEmployeeScreen extends StatefulWidget {
-  final String companyId; // Ajout du companyId requis
+// class AddEmployeeScreen extends StatefulWidget {
+//   final String companyId; 
   
-  const AddEmployeeScreen({
-    super.key,
-    required this.companyId,
-  });
+//   const AddEmployeeScreen({
+//     super.key,
+//     required this.companyId,
+//   });
+
+//   @override
+//   State<AddEmployeeScreen> createState() => _AddEmployeeScreenState();
+// }
+
+// class _AddEmployeeScreenState extends State<AddEmployeeScreen> with TickerProviderStateMixin {
+//   final _formKey = GlobalKey<FormState>();
+//   String nom = '';
+//   String email = '';
+//   String specialite = '';
+//   static const String defaultPassword = 'password123';
+//   bool isLoading = false;
+//   late AnimationController _animationController;
+//   late Animation<double> _fadeAnimation;
+//   late Animation<Offset> _slideAnimation;
+
+//   final Color mainColor = const Color(0xFF64B5F6);
+
+//   @override
+//   void initState() {
+//     super.initState();
+//     _animationController = AnimationController(
+//       duration: const Duration(milliseconds: 1000),
+//       vsync: this,
+//     );
+//     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+//       CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
+//     );
+//     _slideAnimation = Tween<Offset>(
+//       begin: const Offset(0, 0.3),
+//       end: Offset.zero,
+//     ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut));
+    
+//     _animationController.forward();
+//   }
+
+//   @override
+//   void dispose() {
+//     _animationController.dispose();
+//     super.dispose();
+//   }
+
+//   Future<void> _addEmployee() async {
+//     if (!_formKey.currentState!.validate()) return;
+
+//     setState(() {
+//       isLoading = true;
+//     });
+
+//     try {
+//       // Utiliser la structure multi-PME pour ajouter l'employé
+//       final userDoc = FirebaseFirestore.instance
+//           .collection('companies')
+//           .doc(widget.companyId)
+//           .collection('users')
+//           .doc();
+      
+//       await userDoc.set({
+//         'nom': nom,
+//         'email': email,
+//         'role': 'employee',
+//         'specialite': specialite,
+//         'companyId': widget.companyId, 
+        
+//         'createdAt': FieldValue.serverTimestamp(),
+//         'updatedAt': FieldValue.serverTimestamp(),
+//       });
+
+//       if (mounted) {
+//         ScaffoldMessenger.of(context).showSnackBar(
+//           SnackBar(
+//             content: Row(
+//               children: [
+//                 const Icon(Icons.check_circle, color: Colors.white),
+//                 const SizedBox(width: 8),
+//                 Text('Employé ajouté avec succès !', style: GoogleFonts.poppins()),
+//               ],
+//             ),
+//             backgroundColor: Colors.green,
+//             behavior: SnackBarBehavior.floating,
+//             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+//           ),
+//         );
+//         Navigator.pop(context);
+//       }
+//     } catch (e) {
+//       if (mounted) {
+//         ScaffoldMessenger.of(context).showSnackBar(
+//           SnackBar(
+//             content: Row(
+//               children: [
+//                 const Icon(Icons.error, color: Colors.white),
+//                 const SizedBox(width: 8),
+//                 Text('Erreur lors de l\'ajout: $e', style: GoogleFonts.poppins()),
+//               ],
+//             ),
+//             backgroundColor: Colors.red,
+//             behavior: SnackBarBehavior.floating,
+//             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+//           ),
+//         );
+//       }
+//     } finally {
+//       if (mounted) {
+//         setState(() {
+//           isLoading = false;
+//         });
+//       }
+//     }
+//   }
+
+class AddEmployeeScreen extends StatefulWidget {
+  final String companyId;
+
+  const AddEmployeeScreen({super.key, required this.companyId});
 
   @override
   State<AddEmployeeScreen> createState() => _AddEmployeeScreenState();
@@ -21,7 +137,9 @@ class _AddEmployeeScreenState extends State<AddEmployeeScreen> with TickerProvid
   String nom = '';
   String email = '';
   String specialite = '';
+  static const String defaultPassword = 'password123';
   bool isLoading = false;
+
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
   late Animation<Offset> _slideAnimation;
@@ -38,11 +156,8 @@ class _AddEmployeeScreenState extends State<AddEmployeeScreen> with TickerProvid
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
     );
-    _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.3),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut));
-    
+    _slideAnimation = Tween<Offset>(begin: const Offset(0, 0.3), end: Offset.zero)
+        .animate(CurvedAnimation(parent: _animationController, curve: Curves.easeOut));
     _animationController.forward();
   }
 
@@ -55,27 +170,38 @@ class _AddEmployeeScreenState extends State<AddEmployeeScreen> with TickerProvid
   Future<void> _addEmployee() async {
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() {
-      isLoading = true;
-    });
+    setState(() => isLoading = true);
 
     try {
-      // Utiliser la structure multi-PME pour ajouter l'employé
-      final userDoc = FirebaseFirestore.instance
+      // 1 Créer l'utilisateur dans Firebase Auth
+      final userCredential = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        email: email.trim(),
+        password: defaultPassword,
+      );
+      final userId = userCredential.user!.uid;
+
+      // 2️ Créer le document dans l'entreprise
+      final employeeData = {
+        'id': userId,
+        'nom': nom.trim(),
+        'email': email.trim(),
+        'role': 'employee',
+        'specialite': specialite.trim(),
+        'companyId': widget.companyId,
+        'mustChangePassword': true,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+
+      await FirebaseFirestore.instance
           .collection('companies')
           .doc(widget.companyId)
           .collection('users')
-          .doc();
-      
-      await userDoc.set({
-        'nom': nom,
-        'email': email,
-        'role': 'employee',
-        'specialite': specialite,
-        'companyId': widget.companyId, // Ajouter le companyId
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+          .doc(userId)
+          .set(employeeData);
+
+      //  Créer le document global (optionnel mais recommandé)
+      await FirebaseFirestore.instance.collection('users').doc(userId).set(employeeData);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -94,6 +220,31 @@ class _AddEmployeeScreenState extends State<AddEmployeeScreen> with TickerProvid
         );
         Navigator.pop(context);
       }
+    } on FirebaseAuthException catch (e) {
+      String errorMessage = 'Erreur lors de la création du compte';
+      if (e.code == 'email-already-in-use') {
+        errorMessage = 'Cet email est déjà utilisé';
+      } else if (e.code == 'weak-password') {
+        errorMessage = 'Mot de passe trop faible';
+      } else if (e.code == 'invalid-email') {
+        errorMessage = 'Email invalide';
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.error, color: Colors.white),
+                const SizedBox(width: 8),
+                Text(errorMessage, style: GoogleFonts.poppins()),
+              ],
+            ),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -102,7 +253,7 @@ class _AddEmployeeScreenState extends State<AddEmployeeScreen> with TickerProvid
               children: [
                 const Icon(Icons.error, color: Colors.white),
                 const SizedBox(width: 8),
-                Text('Erreur lors de l\'ajout: $e', style: GoogleFonts.poppins()),
+                Text('Erreur inattendue: $e', style: GoogleFonts.poppins()),
               ],
             ),
             backgroundColor: Colors.red,
@@ -112,13 +263,10 @@ class _AddEmployeeScreenState extends State<AddEmployeeScreen> with TickerProvid
         );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          isLoading = false;
-        });
-      }
+      if (mounted) setState(() => isLoading = false);
     }
   }
+
 
   Widget _buildInputField({
     required String label,

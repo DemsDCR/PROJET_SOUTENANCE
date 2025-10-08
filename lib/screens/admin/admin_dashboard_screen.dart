@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../services/firebase_initializer.dart';
 import '../../services/auth_service.dart';
 import '../../utils/admin_permissions.dart';
+import '../../services/firestore_service.dart';
 import 'add_employee_screen.dart';
 import 'add_service_screen.dart';
 import 'business_hours_page.dart';
@@ -1932,6 +1933,57 @@ class _ModernEmployeeCard extends StatelessWidget {
   final String employeeName;
   final String employeeSpeciality;
   final String employeeEmail;
+  
+  Future<void> _confirmAndDelete(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer l\'expert'),
+        content: Text('Êtes-vous sûr de vouloir supprimer $employeeName ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Supprimer', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      try {
+        // Récupérer companyId via contexte parent (FutureProvider existant)
+        // Ici, on recherche l'ancêtre _ModernEmployeesPage qui fournit companyIdFuture
+        // Pour simplicité, on relit le doc global de l'employé pour obtenir companyId
+        final fs = FirebaseFirestore.instance;
+        final globalDoc = await fs.collection('users').doc(employeeId).get();
+        final companyId = (globalDoc.data() ?? const {})['companyId'] as String?;
+        if (companyId == null || companyId.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Impossible de déterminer la PME de cet expert')),
+          );
+          return;
+        }
+
+        final service = FirestoreService();
+        await service.deleteEmployeeFromCompany(companyId: companyId, employeeId: employeeId);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Expert "$employeeName" supprimé')),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Erreur: $e')),
+          );
+        }
+      }
+    }
+  }
 
   const _ModernEmployeeCard({
     required this.employeeId,
@@ -2036,7 +2088,7 @@ class _ModernEmployeeCard extends StatelessWidget {
                           ),
                           IconButton(
                             icon: const Icon(Icons.delete_rounded, color: Colors.red, size: 20),
-                            onPressed: () {},
+                            onPressed: () => _confirmAndDelete(context),
                           ),
                         ],
                       ),

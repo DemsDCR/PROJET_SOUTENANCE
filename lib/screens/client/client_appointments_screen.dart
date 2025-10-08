@@ -217,7 +217,7 @@ class _ClientAppointmentsScreenState extends State<ClientAppointmentsScreen> wit
   String _getEmployeeName(String employeeId) {
     final employee = employees.firstWhere(
       (e) => e.id == employeeId,
-      orElse: () => UserModel(id: '', nom: 'Employé inconnu', email: '', role: '', companyId: ''),
+      orElse: () => UserModel(id: '', nom: 'Employé inconnu', email: '', role: '',),
     );
     return employee.nom;
   }

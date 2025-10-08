@@ -1,6 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../models/user_model.dart';
 
 /// Service d'authentification spécialisé pour l'architecture multi-PME
 /// Gère la logique de connexion avec vérification dans les deux collections :
@@ -49,7 +48,7 @@ class MultiPmeAuthService {
       print(' Début de l\'authentification multi-PME pour: $email');
       
       // 1. Authentification Firebase
-      print('🔐 Étape 1: Authentification Firebase...');
+      print(' Étape 1: Authentification Firebase...');
       final userCredential = await signInWithEmailAndPassword(email, password);
       final user = userCredential.user;
       
@@ -82,17 +81,18 @@ class MultiPmeAuthService {
         'companyId': companyId,
         'companyProfile': null,
         'redirectRoute': null,
+        'mustChangePassword': false,
       };
       
       switch (role) {
         case 'super-admin':
-          print('👑 Utilisateur Super Admin détecté');
+          print(' Utilisateur Super Admin détecté');
           result['redirectRoute'] = '/super-admin/navigation';
           break;
           
         case 'admin':
         case 'employee':
-          print('👨‍💼 Utilisateur Admin/Employee détecté');
+          print(' Utilisateur Admin/Employee détecté');
           
           if (companyId != null && companyId.isNotEmpty) {
             print(' CompanyId défini, vérification dans l\'entreprise...');
@@ -103,6 +103,10 @@ class MultiPmeAuthService {
               print(' Profil PME récupéré avec succès');
               result['companyProfile'] = companyProfile;
               result['redirectRoute'] = role == 'admin' ? '/admin/dashboard' : '/employee/home';
+              // Propager le flag mustChangePassword si présent
+              final bool companyMustChange = (companyProfile['mustChangePassword'] as bool?) ?? false;
+              final bool globalMustChange = (globalUserData['mustChangePassword'] as bool?) ?? false;
+              result['mustChangePassword'] = companyMustChange || globalMustChange;
             } else {
               print(' Profil PME non trouvé, recherche dans toutes les entreprises...');
               
@@ -114,6 +118,10 @@ class MultiPmeAuthService {
                 result['companyId'] = foundCompany['companyId'];
                 result['companyProfile'] = foundCompany['profile'];
                 result['redirectRoute'] = role == 'admin' ? '/admin/dashboard' : '/employee/home';
+                // Propager le flag mustChangePassword si présent
+                final bool companyMustChange = (foundCompany['profile']?['mustChangePassword'] as bool?) ?? false;
+                final bool globalMustChange = (globalUserData['mustChangePassword'] as bool?) ?? false;
+                result['mustChangePassword'] = companyMustChange || globalMustChange;
                 
                 // Mettre à jour le companyId dans la collection globale
                 await _updateGlobalUserCompanyId(user.uid, foundCompany['companyId']);
@@ -133,6 +141,10 @@ class MultiPmeAuthService {
               result['companyId'] = foundCompany['companyId'];
               result['companyProfile'] = foundCompany['profile'];
               result['redirectRoute'] = role == 'admin' ? '/admin/dashboard' : '/employee/home';
+              // Propager le flag mustChangePassword si présent
+              final bool companyMustChange = (foundCompany['profile']?['mustChangePassword'] as bool?) ?? false;
+              final bool globalMustChange = (globalUserData['mustChangePassword'] as bool?) ?? false;
+              result['mustChangePassword'] = companyMustChange || globalMustChange;
               
               // Mettre à jour le companyId dans la collection globale
               await _updateGlobalUserCompanyId(user.uid, foundCompany['companyId']);
@@ -144,7 +156,7 @@ class MultiPmeAuthService {
           break;
           
         case 'client':
-          print('👤 Utilisateur Client détecté');
+          print(' Utilisateur Client détecté');
           result['redirectRoute'] = '/company-selection';
           break;
           
@@ -154,7 +166,7 @@ class MultiPmeAuthService {
       }
       
       print(' Authentification multi-PME terminée avec succès');
-      print('📊 Résultat: ${result.toString()}');
+      print(' Résultat: ${result.toString()}');
       
       return result;
       
@@ -165,10 +177,11 @@ class MultiPmeAuthService {
     }
   }
 
-  /// Récupère le profil utilisateur depuis la collection globale users
-  Future<Map<String, dynamic>?> _getGlobalUserProfile(String userId) async {
-    try {
-      final doc = await _firestore.collection('users').doc(userId).get();
+
+/// Récupère le profil utilisateur depuis la collection globale users
+Future<Map<String, dynamic>?> _getGlobalUserProfile(String userId) async {
+  try {
+    final doc = await _firestore.collection('users').doc(userId).get();
       
       if (doc.exists) {
         return doc.data();

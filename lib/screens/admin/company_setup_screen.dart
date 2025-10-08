@@ -325,7 +325,7 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
         address: _addressController.text.trim(),
         adminId: currentUser.uid,
         createdAt: DateTime.now(),
-        status: 'active',
+        status: 'pending',
       );
 
       final companyId = await _companyService.createCompany(company);
@@ -336,7 +336,7 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
         nom: currentUser.displayName ?? 'Admin',
         email: currentUser.email ?? '',
         role: 'admin',
-        companyId: companyId,
+        
       );
 
       await _companyService.addUserToCompany(companyId, userModel);
@@ -347,7 +347,7 @@ class _CompanySetupScreenState extends State<CompanySetupScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Entreprise créée avec succès !'),
+            content: Text('Entreprise créée et en attente de confirmation par le super admin.'),
             backgroundColor: Colors.green,
           ),
         );

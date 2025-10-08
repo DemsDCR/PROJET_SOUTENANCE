@@ -17,10 +17,10 @@ class _CreateCompanyScreenState extends State<CreateCompanyScreen> {
   final _descriptionController = TextEditingController();
   final _addressController = TextEditingController();
   final _adminEmailController = TextEditingController();
-  
+
   final CompanyService _companyService = CompanyService();
   final AuthService _authService = AuthService();
-  
+
   bool _isLoading = false;
   String _selectedStatus = 'active';
 
@@ -39,19 +39,18 @@ class _CreateCompanyScreenState extends State<CreateCompanyScreen> {
     setState(() => _isLoading = true);
 
     try {
-      // Créer l'entreprise
       final company = CompanyModel(
-        id: '', // Sera généré par Firestore
+        id: '',
         name: _nameController.text.trim(),
         description: _descriptionController.text.trim(),
         address: _addressController.text.trim(),
-        adminId: '', // Sera mis à jour après création de l'admin
+        adminId: '',
         createdAt: DateTime.now(),
         status: _selectedStatus,
       );
 
       final companyId = await _companyService.createCompany(company);
-      
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -59,8 +58,7 @@ class _CreateCompanyScreenState extends State<CreateCompanyScreen> {
             backgroundColor: Colors.green,
           ),
         );
-        
-        // Retour au dashboard avec la nouvelle PME
+
         Navigator.of(context).pop(companyId);
       }
     } catch (e) {
@@ -73,22 +71,20 @@ class _CreateCompanyScreenState extends State<CreateCompanyScreen> {
         );
       }
     } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7FAFC),
+      backgroundColor: const Color(0xFFF0F4F8),
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFFF7FAFC), Colors.white],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFE3F2FD), Color(0xFFF0F4F8)],
           ),
         ),
         child: SafeArea(
@@ -97,239 +93,136 @@ class _CreateCompanyScreenState extends State<CreateCompanyScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // En-tête avec titre
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [const Color(0xFF2196F3), const Color(0xFF1976D2)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF2196F3).withOpacity(0.3),
-                        blurRadius: 20,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Icon(
-                              Icons.add_business,
-                              color: Colors.white,
-                              size: 28,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Créer une PME',
-                                  style: GoogleFonts.poppins(
-                                    color: Colors.white,
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Ajouter une nouvelle entreprise',
-                                  style: GoogleFonts.poppins(
-                                    color: Colors.white.withOpacity(0.9),
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+                // En-tête moderne
+                _buildHeader(),
                 const SizedBox(height: 32),
-                
-                // Formulaire
-                _buildFormField(
-                  controller: _nameController,
-                  label: 'Nom de l\'entreprise',
-                  hint: 'Ex: Ma PME SARL',
-                  icon: Icons.business,
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Le nom est requis';
-                    }
-                    if (value.trim().length < 3) {
-                      return 'Le nom doit contenir au moins 3 caractères';
-                    }
-                    return null;
-                  },
-                ),
-                
-                const SizedBox(height: 20),
-                
-                _buildFormField(
-                  controller: _descriptionController,
-                  label: 'Description',
-                  hint: 'Décrivez l\'activité de l\'entreprise',
-                  icon: Icons.description,
-                  maxLines: 3,
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'La description est requise';
-                    }
-                    return null;
-                  },
-                ),
-                
-                const SizedBox(height: 20),
-                
-                _buildFormField(
-                  controller: _addressController,
-                  label: 'Adresse',
-                  hint: 'Adresse complète de l\'entreprise',
-                  icon: Icons.location_on,
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'L\'adresse est requise';
-                    }
-                    return null;
-                  },
-                ),
-                
-                const SizedBox(height: 20),
-                
-                _buildFormField(
-                  controller: _adminEmailController,
-                  label: 'Email de l\'administrateur',
-                  hint: 'admin@pme.com',
-                  icon: Icons.admin_panel_settings,
-                  keyboardType: TextInputType.emailAddress,
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'L\'email est requis';
-                    }
-                    if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(value)) {
-                      return 'Format d\'email invalide';
-                    }
-                    return null;
-                  },
-                ),
-                
-                const SizedBox(height: 20),
-                
-                // Statut
-                Text(
-                  'Statut initial',
-                  style: GoogleFonts.poppins(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.grey[800],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade300),
-                  ),
-                  child: DropdownButtonFormField<String>(
-                    value: _selectedStatus,
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    ),
-                    items: [
-                      DropdownMenuItem(
-                        value: 'active',
-                        child: Row(
-                          children: [
-                            Icon(Icons.check_circle, color: Colors.green, size: 20),
-                            const SizedBox(width: 12),
-                            Text('Active'),
-                          ],
-                        ),
+
+                Form(
+                  key: _formKey,
+                  child: Column(
+                    children: [
+                      _buildFormField(
+                        controller: _nameController,
+                        label: 'Nom de l\'entreprise',
+                        hint: 'Ex: Ma PME SARL',
+                        icon: Icons.business,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) return 'Le nom est requis';
+                          if (value.trim().length < 3) return 'Le nom doit contenir au moins 3 caractères';
+                          return null;
+                        },
                       ),
-                      DropdownMenuItem(
-                        value: 'suspended',
-                        child: Row(
-                          children: [
-                            Icon(Icons.pause_circle, color: Colors.orange, size: 20),
-                            const SizedBox(width: 12),
-                            Text('Suspendue'),
-                          ],
-                        ),
+                      const SizedBox(height: 20),
+                      _buildFormField(
+                        controller: _descriptionController,
+                        label: 'Description',
+                        hint: 'Décrivez l\'activité de l\'entreprise',
+                        icon: Icons.description,
+                        maxLines: 3,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) return 'La description est requise';
+                          return null;
+                        },
                       ),
+                      const SizedBox(height: 20),
+                      _buildFormField(
+                        controller: _addressController,
+                        label: 'Adresse',
+                        hint: 'Adresse complète de l\'entreprise',
+                        icon: Icons.location_on,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) return 'L\'adresse est requise';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 20),
+                      _buildFormField(
+                        controller: _adminEmailController,
+                        label: 'Email de l\'administrateur',
+                        hint: 'admin@pme.com',
+                        icon: Icons.admin_panel_settings,
+                        keyboardType: TextInputType.emailAddress,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) return 'L\'email est requis';
+                          if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(value)) return 'Format d\'email invalide';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 20),
+
+                      // Dropdown statut
+                      _buildStatusDropdown(),
+
+                      const SizedBox(height: 40),
+                      // Bouton moderne
+                      _buildSubmitButton(),
                     ],
-                    onChanged: (value) {
-                      setState(() => _selectedStatus = value!);
-                    },
-                  ),
-                ),
-                
-                const SizedBox(height: 40),
-                
-                // Bouton de création
-                SizedBox(
-                  width: double.infinity,
-                  height: 56,
-                  child: ElevatedButton(
-                    onPressed: _isLoading ? null : _createCompany,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF2196F3),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      elevation: 4,
-                      shadowColor: const Color(0xFF2196F3).withOpacity(0.4),
-                    ),
-                    child: _isLoading
-                        ? const SizedBox(
-                            height: 24,
-                            width: 24,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                            ),
-                          )
-                        : Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.add_business, size: 24),
-                              const SizedBox(width: 12),
-                              Text(
-                                'Créer la PME',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
                   ),
                 ),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF42A5F5), Color(0xFF1976D2)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.blue.shade200.withOpacity(0.3),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.2),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.add_business,
+              color: Colors.white,
+              size: 28,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Créer une PME',
+                style: GoogleFonts.poppins(
+                  color: Colors.white,
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Ajouter une nouvelle entreprise',
+                style: GoogleFonts.poppins(
+                  color: Colors.white.withOpacity(0.9),
+                  fontSize: 14,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -376,13 +269,102 @@ class _CreateCompanyScreenState extends State<CreateCompanyScreen> {
             decoration: InputDecoration(
               hintText: hint,
               hintStyle: GoogleFonts.poppins(color: Colors.grey[500]),
-              prefixIcon: Icon(icon, color: const Color(0xFF2196F3)),
+              prefixIcon: Icon(icon, color: const Color(0xFF1976D2)),
               border: InputBorder.none,
               contentPadding: const EdgeInsets.all(16),
             ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildStatusDropdown() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Statut initial',
+          style: GoogleFonts.poppins(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: Colors.grey[800],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.grey.shade300),
+          ),
+          child: DropdownButtonFormField<String>(
+            value: _selectedStatus,
+            decoration: const InputDecoration(border: InputBorder.none, contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
+            items: [
+              DropdownMenuItem(
+                value: 'active',
+                child: Row(
+                  children: [
+                    Icon(Icons.check_circle, color: Colors.green, size: 20),
+                    const SizedBox(width: 12),
+                    Text('Active'),
+                  ],
+                ),
+              ),
+              DropdownMenuItem(
+                value: 'suspended',
+                child: Row(
+                  children: [
+                    Icon(Icons.pause_circle, color: Colors.orange, size: 20),
+                    const SizedBox(width: 12),
+                    Text('Suspendue'),
+                  ],
+                ),
+              ),
+            ],
+            onChanged: (value) => setState(() => _selectedStatus = value!),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSubmitButton() {
+    return SizedBox(
+      width: double.infinity,
+      height: 56,
+      child: ElevatedButton(
+        onPressed: _isLoading ? null : _createCompany,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF1976D2),
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          elevation: 6,
+          shadowColor: Colors.blue.shade200.withOpacity(0.4),
+        ),
+        child: _isLoading
+            ? const SizedBox(
+                height: 24,
+                width: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.add_business, size: 24),
+                  const SizedBox(width: 12),
+                  Text(
+                    'Créer la PME',
+                    style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }

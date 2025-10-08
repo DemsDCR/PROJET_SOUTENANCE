@@ -8,6 +8,10 @@ class CompanyModel {
   final String adminId;
   final DateTime createdAt;
   final String status; // 'active' ou 'suspended'
+  final String? approvedBy;
+  final DateTime? approvedAt;
+  final String? suspendedBy;
+  final DateTime? suspendedAt;
 
   CompanyModel({
     required this.id,
@@ -17,7 +21,17 @@ class CompanyModel {
     required this.adminId,
     required this.createdAt,
     required this.status,
+    this.approvedBy,
+    this.approvedAt,
+    this.suspendedBy,
+    this.suspendedAt,
   });
+
+  factory CompanyModel.fromFirestore(DocumentSnapshot doc) {
+      final data = doc.data() as Map<String, dynamic>;
+      return CompanyModel.fromMap(data, doc.id);
+    }
+  
 
   factory CompanyModel.fromMap(Map<String, dynamic> map, String id) {
     return CompanyModel(
@@ -32,6 +46,18 @@ class CompanyModel {
               : DateTime.parse(map['createdAt'].toString()))
           : DateTime.now(),
       status: map['status'] ?? 'active',
+      approvedBy: map['approvedBy'],
+      approvedAt: map['approvedAt'] != null
+          ? (map['approvedAt'] is Timestamp
+              ? map['approvedAt'].toDate()
+              : DateTime.tryParse(map['approvedAt'].toString()))
+          : null,
+      suspendedBy: map['suspendedBy'],
+      suspendedAt: map['suspendedAt'] != null
+          ? (map['suspendedAt'] is Timestamp
+              ? map['suspendedAt'].toDate()
+              : DateTime.tryParse(map['suspendedAt'].toString()))
+          : null,
     );
   }
 
@@ -43,6 +69,10 @@ class CompanyModel {
       'adminId': adminId,
       'createdAt': Timestamp.fromDate(createdAt),
       'status': status,
+      if (approvedBy != null) 'approvedBy': approvedBy,
+      if (approvedAt != null) 'approvedAt': Timestamp.fromDate(approvedAt!),
+      if (suspendedBy != null) 'suspendedBy': suspendedBy,
+      if (suspendedAt != null) 'suspendedAt': Timestamp.fromDate(suspendedAt!),
     };
   }
 
@@ -54,6 +84,10 @@ class CompanyModel {
     String? adminId,
     DateTime? createdAt,
     String? status,
+    String? approvedBy,
+    DateTime? approvedAt,
+    String? suspendedBy,
+    DateTime? suspendedAt,
   }) {
     return CompanyModel(
       id: id ?? this.id,
@@ -63,6 +97,10 @@ class CompanyModel {
       adminId: adminId ?? this.adminId,
       createdAt: createdAt ?? this.createdAt,
       status: status ?? this.status,
+      approvedBy: approvedBy ?? this.approvedBy,
+      approvedAt: approvedAt ?? this.approvedAt,
+      suspendedBy: suspendedBy ?? this.suspendedBy,
+      suspendedAt: suspendedAt ?? this.suspendedAt,
     );
   }
 }

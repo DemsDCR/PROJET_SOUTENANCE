@@ -3,21 +3,18 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/appointment_model.dart';
-import '../../models/user_model.dart';
 import '../../models/service_model.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_core/firebase_core.dart';
-import '../../services/firebase_initializer.dart';
+// FCM direct push invocation removed for stability; server-side/service hook can be added later
 import '../../services/auth_service.dart';
 import '../../services/multi_pme_data_service.dart';
 import '../../services/notification_service.dart';
-import '../../models/notification_model.dart';
-import '../client/notifications_page.dart';
 import 'employee_notifications_screen.dart';
 
 class EmployeeHomeScreen extends StatefulWidget {
-  const EmployeeHomeScreen({super.key});
+  const EmployeeHomeScreen({super.key, });
 
   @override
   State<EmployeeHomeScreen> createState() => _EmployeeHomeScreenState();
@@ -163,7 +160,7 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
     final user = _authService.currentUser;
     if (user == null || companyId.isEmpty) return;
     
-    print('🔔 Écoute des notifications pour l\'employé: ${user.uid} dans company: $companyId');
+    print(' Écoute des notifications pour l\'employé: ${user.uid} dans company: $companyId');
     
     // Utiliser le service de notifications unifié
     _notificationService.listenToNotifications(
@@ -172,7 +169,7 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
     ).listen(
       (notifications) {
         final newCount = notifications.where((n) => !n.read).length;
-        print('📊 Notifications non lues: $newCount');
+        print('Notifications non lues: $newCount');
         
         if (newCount > unreadNotifications) {
           // Nouvelle notification reçue
@@ -180,7 +177,7 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
             unreadNotifications = newCount;
             isNotificationAnimating = true;
           });
-          print('🆕 Nouvelle notification reçue! Total: $newCount');
+          print('Nouvelle notification reçue! Total: $newCount');
           
           // Arrêter l'animation immédiatement pour de meilleures performances
           if (mounted) {
@@ -244,6 +241,8 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
     super.dispose();
   }
 
+
+
   Future<void> _requestNotificationPermission() async {
     await FirebaseMessaging.instance.requestPermission();
   }
@@ -266,49 +265,40 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
     }
   }
 
-  Future<void> _loadEmployeeInfo() async {
-    try {
-      print(' Début du chargement des infos employé...');
-      
-      // Mettre à jour l'état de chargement
-      if (mounted) {
-        setState(() {
-          isLoading = true;
-        });
-      }
-      
-      final user = _authService.currentUser;
-      if (user == null) {
-        print(' Aucun utilisateur connecté');
-        if (mounted) {
-          setState(() {
-            isLoading = false;
-          });
-        }
-        return;
-      }
+ Future<void> _loadEmployeeInfo() async {
+  try {
+    print(' Début du chargement des infos employé...');
+    
+    setState(() => isLoading = true);
 
-      print(' Recherche des informations employé...');
-      
-      // 1. Récupérer le profil global depuis la collection users
-      final globalUserDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
-      
-      if (!globalUserDoc.exists) {
-        throw Exception('Profil utilisateur non trouvé dans la collection globale');
-      }
-      
-      final globalUserData = globalUserDoc.data()!;
-      final role = globalUserData['role'] as String;
-      final globalCompanyId = globalUserData['companyId'] as String?;
-      
-      print('📋 Profil global: role=$role, companyId=$globalCompanyId');
-      
-      if (role != 'employee' && role != 'admin') {
-        throw Exception('Utilisateur non autorisé: rôle $role');
-      }
+    final user = _authService.currentUser;
+    if (user == null) {
+      print(' Aucun utilisateur connecté');
+      setState(() => isLoading = false);
+      return;
+    }
+
+    // Récupérer le profil global
+    final globalUserDoc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get();
+
+    if (!globalUserDoc.exists) {
+      throw Exception('Profil utilisateur non trouvé dans la collection globale');
+    }
+
+    final globalUserData = globalUserDoc.data()!;
+    final role = globalUserData['role'] as String?;
+    final globalCompanyId = globalUserData['companyId'] as String?;
+
+    if (role != 'employee' && role != 'admin') {
+      throw Exception('Utilisateur non autorisé: rôle $role');
+    }
+
+    if (globalCompanyId == null || globalCompanyId.isEmpty) {
+      throw Exception('Aucune entreprise associée à cet employé');
+    }
       
       // 2. Rechercher l'employé dans les entreprises
       String? foundCompanyId;
@@ -319,11 +309,11 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
         print(' Vérification de l\'entreprise existante: $globalCompanyId');
         
             final employeeDoc = await FirebaseFirestore.instance
-                .collection('companies')
-            .doc(globalCompanyId)
-                .collection('users')
-                .doc(user.uid)
-                .get();
+        .collection('companies')
+        .doc(globalCompanyId)
+        .collection('users')
+        .doc(user.uid)
+        .get();
             
             if (employeeDoc.exists) {
           foundCompanyId = globalCompanyId;
@@ -331,7 +321,10 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
           print(' Employé trouvé dans l\'entreprise existante: $globalCompanyId');
               } else {
           print(' Employé non trouvé dans l\'entreprise $globalCompanyId, recherche dans toutes les entreprises...');
-        }
+        }if (!employeeDoc.exists) {
+      throw Exception('Employé non trouvé dans l\'entreprise $globalCompanyId');
+    }
+
       }
       
       // 3. Si pas trouvé, rechercher dans toutes les entreprises
@@ -367,7 +360,7 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
 
       // 4. Traitement du résultat
       if (foundCompanyId != null && foundEmployeeData != null) {
-        print('🎯 Traitement des informations employé trouvées...');
+        print(' Traitement des informations employé trouvées...');
         
         // Mettre à jour le companyId dans la collection globale si nécessaire
         if (globalCompanyId != foundCompanyId) {
@@ -390,7 +383,7 @@ class _EmployeeHomeScreenState extends State<EmployeeHomeScreen> with TickerProv
             companyId = foundCompanyId!;
           });
         
-        print('📊 Infos employé chargées: $employeeName, $employeeSpecialite, $companyId');
+        print(' Infos employé chargées: $employeeName, $employeeSpecialite, $companyId');
         
         // Charger les données associées
         await _loadAppointments();
@@ -2262,14 +2255,20 @@ class _ProfilePageState extends State<_ProfilePage> with TickerProviderStateMixi
                 curve: const Interval(0.4, 1.0, curve: Curves.easeInOut),
               )),
               child: ElevatedButton.icon(
-                onPressed: () {},
-                icon: Icon(Icons.edit),
-                label: Text('Modifier le profil'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.primary,
-                  foregroundColor: Colors.white,
-                ),
-              ),
+  onPressed: () {
+    _showChangePasswordDialog(context);
+  },
+  icon: const Icon(Icons.lock_outline),
+  label: const Text('Modifier le mot de passe'),
+  style: ElevatedButton.styleFrom(
+    backgroundColor: Theme.of(context).colorScheme.primary,
+    foregroundColor: Colors.white,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+    textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+  ),
+),
+
             ),
           ),
         ],
@@ -3382,6 +3381,73 @@ class _ModernAppointmentsPageState extends State<_ModernAppointmentsPage> with T
         'updatedAt': FieldValue.serverTimestamp(),
       });
       
+      // Si confirmé, notifier le client
+      final String lower = newStatus.toLowerCase();
+      if (lower == 'confirmé' || lower == 'confirme' || lower == 'confirmed') {
+        try {
+          // Récupérer nom employé
+          String employeeName = 'Employé';
+          try {
+            final empDoc = await FirebaseFirestore.instance
+                .collection('users')
+                .doc(appointment.employeeId)
+                .get();
+            employeeName = (empDoc.data()?['nom']?.toString() ?? employeeName);
+          } catch (_) {}
+
+          // Récupérer nom service (essai structure multi-PME puis fallback global)
+          String serviceName = 'Service';
+          try {
+            final svcDoc = await FirebaseFirestore.instance
+                .collection('companies')
+                .doc(appointment.companyId)
+                .collection('services')
+                .doc(appointment.serviceId)
+                .get();
+            if (svcDoc.exists) {
+              serviceName = (svcDoc.data()?['nom']?.toString() ?? serviceName);
+            } else {
+              final globalSvc = await FirebaseFirestore.instance
+                  .collection('services')
+                  .doc(appointment.serviceId)
+                  .get();
+              serviceName = (globalSvc.data()?['nom']?.toString() ?? serviceName);
+            }
+          } catch (_) {}
+
+          // Date formatée
+          String dateStr = '';
+          try {
+            if (appointment.dateTime != null) {
+              dateStr = DateFormat('dd/MM/yyyy à HH:mm').format(appointment.dateTime!);
+            }
+          } catch (_) {}
+
+          // Créer la notification
+          final notificationService = NotificationService();
+          await notificationService.createAppointmentNotification(
+            userId: appointment.userId,
+            title: 'Rendez-vous confirmé',
+            body: 'Votre rendez-vous avec $employeeName pour $serviceName ${dateStr.isNotEmpty ? 'le $dateStr ' : ''}a été confirmé.',
+            companyId: appointment.companyId,
+            serviceName: serviceName,
+            clientId: appointment.userId,
+            appointmentDate: dateStr.isNotEmpty ? dateStr : null,
+          );
+          // Envoi FCM via le service unifié (si token disponible)
+          try {
+            await notificationService.sendFcmNotificationToUser(
+              appointment.userId,
+              'Rendez-vous confirmé',
+              'Votre rendez-vous avec $employeeName pour $serviceName a été confirmé.',
+            );
+          } catch (_) {}
+        } catch (e) {
+          // Ne pas bloquer l'UX si la notification échoue
+          debugPrint('Erreur notification confirmation: $e');
+        }
+      }
+
       // Mettre à jour la liste locale
       setState(() {
         final index = allAppointments.indexWhere((a) => a.id == appointment.id);
@@ -4431,11 +4497,14 @@ void _showEditAppointmentDialog(BuildContext context, AppointmentModel appointme
                 notes: newNotes, companyId: '', availabilityId: '',
               );
               try {
-                final firebaseInitializer = FirebaseInitializer();
-                await firebaseInitializer.updateAppointment(updatedAppointment);
+                // Mise à jour directe de l'appointement (structure globale fallback)
+                await FirebaseFirestore.instance
+                    .collection('appointments')
+                    .doc(updatedAppointment.id)
+                    .update(updatedAppointment.toMap());
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Rendez-vous modifié avec succès !'), backgroundColor: Colors.green),
+                  SnackBar(content:  Text('Rendez-vous modifié avec succès !'), backgroundColor: Colors.green),
                 );
                 onRefresh();
               } catch (e) {
@@ -4467,8 +4536,10 @@ void _showCancelAppointmentDialog(BuildContext context, AppointmentModel appoint
           onPressed: () async {
             Navigator.pop(context);
             try {
-              final firebaseInitializer = FirebaseInitializer();
-              await firebaseInitializer.deleteAppointment(appointment.id);
+              await FirebaseFirestore.instance
+                  .collection('appointments')
+                  .doc(appointment.id)
+                  .delete();
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('Rendez-vous annulé'), backgroundColor: Colors.red),
               );
@@ -4505,7 +4576,7 @@ void _showDeleteAppointmentDialog(BuildContext context, AppointmentModel appoint
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text('Annuler'),
+          child: const Text('Annuler'),
         ),
         ElevatedButton(
           onPressed: () {
@@ -4513,9 +4584,117 @@ void _showDeleteAppointmentDialog(BuildContext context, AppointmentModel appoint
             onDelete();
           },
           style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-          child: Text('Supprimer', style: TextStyle(color: Colors.white)),
+          child: const Text('Supprimer', style: TextStyle(color: Colors.white)),
         ),
       ],
     ),
+  );
+}
+
+void _showChangePasswordDialog(BuildContext context) {
+  final TextEditingController oldPasswordController = TextEditingController();
+  final TextEditingController newPasswordController = TextEditingController();
+  final TextEditingController confirmPasswordController = TextEditingController();
+
+  showDialog(
+    context: context,
+    builder: (context) {
+      return AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Modifier le mot de passe',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            children: [
+              TextField(
+                controller: oldPasswordController,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Ancien mot de passe',
+                  prefixIcon: Icon(Icons.lock_outline),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: newPasswordController,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Nouveau mot de passe',
+                  prefixIcon: Icon(Icons.lock),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: confirmPasswordController,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Confirmer le mot de passe',
+                  prefixIcon: Icon(Icons.lock_reset),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Annuler'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final oldPassword = oldPasswordController.text.trim();
+              final newPassword = newPasswordController.text.trim();
+              final confirmPassword = confirmPasswordController.text.trim();
+
+              if (newPassword != confirmPassword) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Les mots de passe ne correspondent pas'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+                return;
+              }
+
+              try {
+                final user = FirebaseAuth.instance.currentUser;
+
+                //  Réauthentification requise avant le changement
+                final cred = EmailAuthProvider.credential(
+                  email: user!.email!,
+                  password: oldPassword,
+                );
+                await user.reauthenticateWithCredential(cred);
+
+                // ✅ Mise à jour du mot de passe
+                await user.updatePassword(newPassword);
+
+                if (context.mounted) {
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Mot de passe mis à jour avec succès'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Erreur : $e'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      );
+    },
   );
 }

@@ -74,10 +74,10 @@ class _CompanySelectionScreenState extends State<CompanySelectionScreen> {
               ),
               child: Column(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.business_rounded,
                     size: 48,
-                    color: const Color(0xFF2196F3),
+                    color: Color(0xFF2196F3),
                   ),
                   const SizedBox(height: 16),
                   Text(
@@ -100,8 +100,6 @@ class _CompanySelectionScreenState extends State<CompanySelectionScreen> {
                 ],
               ),
             ),
-            
-            // Liste des PME disponibles
             Expanded(
               child: StreamBuilder<QuerySnapshot>(
                 stream: FirebaseFirestore.instance

@@ -414,10 +414,16 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> w
                 subtitle: 'Paramètres système',
                 color: warningColor,
                 onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const SettingsScreen(),
+                  // Navigator.push(
+                  //   context,
+                  //   MaterialPageRoute(
+                  //     builder: (context) => const SettingsScreen(),
+                  //   ),
+                  // );
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Page de configuration à venir'),
+                      backgroundColor: Colors.blue,
                     ),
                   );
                 },
