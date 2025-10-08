@@ -1887,9 +1887,13 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
         });
       }
       
-      // Si un employé est pré-sélectionné, l'utiliser
+      // Si un employé est pré-sélectionné, l'ajouter à la liste et l'utiliser
       if (widget.preselectedEmployee != null) {
         setState(() {
+          // Vérifier si l'employé n'est pas déjà dans la liste
+          if (!employees.any((emp) => emp.id == widget.preselectedEmployee!.id)) {
+            employees.add(widget.preselectedEmployee!);
+          }
           selectedEmployee = widget.preselectedEmployee;
         });
       }
@@ -2077,7 +2081,9 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
                 ),
                 prefixIcon: Icon(Icons.person, color: const Color(0xFF4CAF50)),
               ),
-              value: selectedEmployee,
+              value: selectedEmployee != null && employees.any((emp) => emp.id == selectedEmployee!.id) 
+                  ? selectedEmployee 
+                  : null,
               items: employees.map((employee) {
                 return DropdownMenuItem(
                   value: employee,
