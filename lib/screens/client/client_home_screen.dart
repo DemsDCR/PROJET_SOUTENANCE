@@ -1034,24 +1034,58 @@ List<UserModel> _visibleEmployees() {
   void _showBookingDialog() {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'Prendre un rendez-vous',
-          style: GoogleFonts.poppins(
-            fontWeight: FontWeight.bold,
-            color: primaryColor,
+      builder: (context) => Dialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Container(
+          width: MediaQuery.of(context).size.width * 0.9,
+          height: MediaQuery.of(context).size.height * 0.8,
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              // En-tête
+              Row(
+                children: [
+                  Icon(
+                    Icons.calendar_today,
+                    color: const Color(0xFF4CAF50),
+                    size: 28,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Prendre un rendez-vous',
+                      style: GoogleFonts.poppins(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF4CAF50),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: Icon(
+                      Icons.close,
+                      color: Colors.grey[600],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              // Formulaire de réservation
+              Expanded(
+                child: SingleChildScrollView(
+                  child: _ModernBookingPage(
+                    selectedCompanyId: widget.selectedCompanyId,
+                    selectedCompanyName: widget.selectedCompanyName,
+                    preselectedEmployee: selectedEmployee,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        content: Text(
-          'Fonctionnalité de réservation en cours de développement...',
-          style: GoogleFonts.poppins(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Fermer'),
-          ),
-        ],
       ),
     );
   }
@@ -1803,11 +1837,13 @@ class _ModernActionCardState extends State<_ModernActionCard>
 class _ModernBookingPage extends StatefulWidget {
   final String? selectedCompanyId;
   final String? selectedCompanyName;
+  final UserModel? preselectedEmployee;
 
   const _ModernBookingPage({
     Key? key,
     this.selectedCompanyId,
     this.selectedCompanyName,
+    this.preselectedEmployee,
   }) : super(key: key);
 
   @override
@@ -1848,6 +1884,13 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
       } else {
         setState(() {
           isLoading = false;
+        });
+      }
+      
+      // Si un employé est pré-sélectionné, l'utiliser
+      if (widget.preselectedEmployee != null) {
+        setState(() {
+          selectedEmployee = widget.preselectedEmployee;
         });
       }
     } catch (e) {
