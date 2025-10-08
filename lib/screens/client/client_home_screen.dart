@@ -49,6 +49,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen>
   String clientEmail = '';
   List<ServiceModel> services = [];
   List<UserModel> employees = [];
+  UserModel? selectedEmployee; // Variable pour l'employé sélectionné
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -835,7 +836,15 @@ List<UserModel> _visibleEmployees() {
                   selectedCompanyName: widget.selectedCompanyName,
                 ),
                 _ModernServicesPage(services: _searchScope == 'employees' ? services : _visibleServices()),
-                _ModernEmployeesPage(employees: _searchScope == 'services' ? employees : _visibleEmployees()),
+                _ModernEmployeesPage(
+                  employees: _searchScope == 'services' ? employees : _visibleEmployees(),
+                  onEmployeeSelected: (employee) {
+                    setState(() {
+                      selectedEmployee = employee;
+                    });
+                  },
+                  onShowBookingDialog: _showBookingDialog,
+                ),
                 _ModernProfilePage(
                   clientName: clientName,
                   clientEmail: clientEmail,
@@ -2439,13 +2448,13 @@ class _ModernBookingPageState extends State<_ModernBookingPage> {
       
       if (appointmentId != null) {
         print('✅ Rendez-vous créé avec notifications: $appointmentId');
-        
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
             content: Text('Rendez-vous créé avec succès ! L\'employé a été notifié.'),
-            backgroundColor: const Color(0xFF4CAF50),
-          ),
-        );
+          backgroundColor: const Color(0xFF4CAF50),
+        ),
+      );
       } else {
         throw Exception('Erreur lors de la création du rendez-vous');
       }
@@ -3241,54 +3250,173 @@ class _ModernServicesPageState extends State<_ModernServicesPage>
 
 class _ModernEmployeesPage extends StatelessWidget {
   final List<UserModel> employees;
+  final Function(UserModel) onEmployeeSelected;
+  final VoidCallback onShowBookingDialog;
 
   const _ModernEmployeesPage({
     required this.employees,
+    required this.onEmployeeSelected,
+    required this.onShowBookingDialog,
   });
 
   void _showEmployeeDetails(BuildContext context, UserModel employee) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(
-          employee.nom,
-          style: GoogleFonts.poppins(
-            fontWeight: FontWeight.bold,
-            color: const Color(0xFF9C27B0),
-          ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: const Color(0xFF9C27B0).withOpacity(0.1),
+              child: Text(
+                employee.nom.substring(0, 1).toUpperCase(),
+                style: GoogleFonts.poppins(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFF9C27B0),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                employee.nom,
+                style: GoogleFonts.poppins(
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFF9C27B0),
+                  fontSize: 18,
+                ),
+              ),
+            ),
+          ],
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Spécialité: ${employee.specialite ?? 'Expert'}',
-              style: GoogleFonts.poppins(
-                  fontSize: 16, fontWeight: FontWeight.w600),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF9C27B0).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.work_outline,
+                    color: const Color(0xFF9C27B0),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Spécialité: ${employee.specialite ?? 'Expert'}',
+                    style: GoogleFonts.poppins(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF9C27B0),
+                    ),
+                  ),
+                ],
+              ),
             ),
             if (employee.email != null) ...[
               const SizedBox(height: 16),
-              Text(
-                'Email: ${employee.email}',
-                style: GoogleFonts.poppins(fontSize: 14),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.grey.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.email_outlined,
+                      color: Colors.grey[600],
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        employee.email!,
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          color: Colors.grey[700],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF4CAF50).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: const Color(0xFF4CAF50).withOpacity(0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.info_outline,
+                    color: const Color(0xFF4CAF50),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Cliquez sur "Réserver" pour prendre un rendez-vous avec cet expert',
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        color: const Color(0xFF4CAF50),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Fermer'),
+            child: Text(
+              'Fermer',
+              style: GoogleFonts.poppins(
+                color: Colors.grey[600],
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(context);
+              // Sélectionner automatiquement cet employé et ouvrir le formulaire de RDV
+              onEmployeeSelected(employee);
+              // Ouvrir le formulaire de prise de rendez-vous
+              onShowBookingDialog();
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF9C27B0),
               foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
-            child: const Text('Réserver avec cet expert'),
+            child: Text(
+              'Réserver avec cet expert',
+              style: GoogleFonts.poppins(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
         ],
       ),
